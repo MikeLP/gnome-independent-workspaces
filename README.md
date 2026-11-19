@@ -52,6 +52,10 @@ its own. To go back to one shared list that every monitor picks from, set
   monitor, brings it back). Not covered: touchpad swipes (no virtual touchpad), more than two monitors.
 - Shell extensions that manage workspaces themselves may not expect per-monitor workspaces.
 
+- `tests/run-visual-snapshots.sh [dir]` (and `SCALE=2` for HiDPI) saves screenshots of the key states
+  (desktop, switcher popup, overview, moving a window) from the same throwaway headless session,
+  for looking at changes by eye; it was compared against stock gnome-shell 51.1.
+
 ## Install
 
 Requirements: Fedora 45 with GNOME 51.1, `podman`, `git`, about 3 GB for the build image, and

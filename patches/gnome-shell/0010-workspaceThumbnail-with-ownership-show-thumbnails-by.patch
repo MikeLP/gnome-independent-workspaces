@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
+Date: Wed, 18 Nov 2026 21:25:39 -0700
+Subject: [PATCH 10/10] workspaceThumbnail: with ownership, show thumbnails by
+ the monitor's own count
+
+The stock threshold (more than 2 workspaces) counted all monitors' workspaces
+together, so thumbnails appeared earlier than in stock GNOME.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ js/ui/workspaceThumbnail.js | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/js/ui/workspaceThumbnail.js b/js/ui/workspaceThumbnail.js
+index bdfec8197..421f7de4b 100644
+--- a/js/ui/workspaceThumbnail.js
++++ b/js/ui/workspaceThumbnail.js
+@@ -702,7 +702,11 @@ export const ThumbnailsBox = GObject.registerClass({
+     }
+ 
+     _updateShouldShow() {
+-        const {nWorkspaces} = global.workspace_manager;
++        // Per-monitor ownership: the stock threshold, applied to this
++        // monitor's own workspaces (not all monitors' together).
++        const nWorkspaces = WorkspaceOwners.enabled()
++            ? WorkspaceOwners.get().listFor(this._monitorIndex).length
++            : global.workspace_manager.n_workspaces;
+         const shouldShow = this._settings.get_boolean('dynamic-workspaces')
+             ? nWorkspaces > NUM_WORKSPACES_THRESHOLD
+             : nWorkspaces > 1;

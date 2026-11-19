@@ -16,7 +16,7 @@ run_suite() {
     [ "$suite" = shared ] && shared=1
     local tmp
     tmp=$(mktemp -d)
-    printf 'user-db:pmw-test\n' > "$tmp/dconf-profile"
+    printf 'user-db:pmw_test\n' > "$tmp/dconf-profile"
     /usr/bin/dbus-run-session -- env -u DISPLAY -u WAYLAND_DISPLAY \
         DCONF_PROFILE="$tmp/dconf-profile" \
         MUTTER_PER_MONITOR_WORKSPACES=1 \
@@ -26,7 +26,7 @@ run_suite() {
             --headless --wayland --no-x11 --wayland-display="pmw-test-$suite" \
             --virtual-monitor 1280x720 --virtual-monitor 1280x720 \
             --automation-script="$HERE/nested-check-$suite.js" > "$tmp/log" 2>&1
-    rm -rf "$HOME/.config/dconf/pmw-test"
+    rm -rf "$HOME/.config/dconf/pmw_test"
     grep -E '^(ok |FAIL)|JS ERROR|Script failed' "$tmp/log" | sed "s/^/[$suite] /"
     if grep -q PMW_NESTED_CHECK_PASS "$tmp/log"; then
         echo "[$suite] RESULT: PASS"; rm -rf "$tmp"; return 0

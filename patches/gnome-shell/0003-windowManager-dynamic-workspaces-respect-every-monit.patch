@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
 Date: Wed, 18 Nov 2026 17:14:55 -0700
-Subject: [PATCH 3/9] windowManager: dynamic workspaces respect every monitor's
- active workspace
+Subject: [PATCH 03/10] windowManager: dynamic workspaces respect every
+ monitor's active workspace
 
 Keep a workspace alive while any monitor shows it, re-check on
 monitor-workspace-changed, and count windows on all monitors.

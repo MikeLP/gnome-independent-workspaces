@@ -55,7 +55,7 @@ index 0ecc6159b..e4d3ba448 100644
  
  struct MetaWorkspaceLayout
 diff --git a/src/core/meta-workspace-manager.c b/src/core/meta-workspace-manager.c
-index e013d254f..5785b0ba0 100644
+index e013d254f..638b6469e 100644
 --- a/src/core/meta-workspace-manager.c
 +++ b/src/core/meta-workspace-manager.c
 @@ -28,8 +28,13 @@
@@ -320,7 +320,7 @@ index e013d254f..5785b0ba0 100644
  
    /* Should now be safe to free the workspaces */
    for (l = extras; l; l = l->next)
-@@ -1070,3 +1231,282 @@ meta_workspace_manager_get_layout_rows (MetaWorkspaceManager *workspace_manager)
+@@ -1070,3 +1231,277 @@ meta_workspace_manager_get_layout_rows (MetaWorkspaceManager *workspace_manager)
  
    return workspace_manager->rows_of_workspaces;
  }
@@ -443,20 +443,15 @@ index e013d254f..5785b0ba0 100644
 +      int to = meta_workspace_index (workspace);
 +      MetaMotionDirection direction = to >= from ? META_MOTION_RIGHT : META_MOTION_LEFT;
 +
-+      if (meta_prefs_get_dynamic_workspaces () &&
-+          to == meta_workspace_manager_get_n_workspaces (workspace_manager) - 1)
-+        meta_workspace_manager_append_new_workspace (workspace_manager, FALSE, timestamp);
-+
++      /* No workspace is appended here: gnome-shell's dynamic workspace
++       * tracker keeps exactly one empty workspace at the end and adds a new
++       * one only once a window lands on the last. Appending on every switch
++       * to the last workspace made each further switch create another one. */
 +      meta_compositor_switch_workspace (compositor, old_workspace, workspace, direction);
 +      meta_workspace_manager_workspace_switched (workspace_manager, from, to, direction);
 +    }
 +
 +  meta_workspace_focus_default_window (workspace, NULL, timestamp);
-+
-+  if (!old_workspace && meta_prefs_get_dynamic_workspaces () &&
-+      meta_workspace_index (workspace) ==
-+      meta_workspace_manager_get_n_workspaces (workspace_manager) - 1)
-+    meta_workspace_manager_append_new_workspace (workspace_manager, FALSE, timestamp);
 +
 +  meta_topic (META_DEBUG_WORKAREA,
 +              "Activated workspace %d on monitor %p (was %d)",

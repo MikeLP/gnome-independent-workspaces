@@ -184,6 +184,61 @@ export async function run() {
     check(a.get_workspace() === ws0, `explicit move to (m0, ws0) kept ws0 (${state()})`);
     check(!shown(a) && wsOn(0) === t1, 'A hidden: m0 still shows t1');
 
+    // 9. Real keypresses (the user's actual bug: Super+PgDn on the second
+    //    monitor kept creating workspaces).
+    const vkbd = seat.create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
+    const press = async (...keys) => {
+        const t = GLib.get_monotonic_time();
+        for (const k of keys)
+            vkbd.notify_keyval(t, k, Clutter.KeyState.PRESSED);
+        for (const k of [...keys].reverse())
+            vkbd.notify_keyval(t + 2000, k, Clutter.KeyState.RELEASED);
+        await sleep(250);
+    };
+    const pointerTo = async m => {
+        const g = global.display.get_monitor_geometry(m);
+        await waitFor(() => {
+            vptr.notify_absolute_motion(GLib.get_monotonic_time(), g.x + g.width / 2, g.y + g.height / 2);
+            return global.display.get_current_monitor() === m;
+        }, `pointer on monitor ${m}`, 5000);
+    };
+    const popupGone = () => sleep(1500); // switcher popup pauses the dynamic-workspace tracker
+
+    await activate(ws0, 0);
+    await activate(ws0, 1);
+    await popupGone();
+    const n0 = manager.n_workspaces;
+    await pointerTo(1);
+    for (let i = 0; i < 6; i++)
+        await press(Clutter.KEY_Super_L, Clutter.KEY_Page_Down);
+    await popupGone();
+    check(manager.n_workspaces <= n0 + 1, `6x Super+PgDn on m1: workspaces bounded, ${n0} -> ${manager.n_workspaces} (${state()})`);
+    check(wsOn(0) === ws0, 'm0 did not move');
+    check(idx(wsOn(1)) === manager.n_workspaces - 1, `m1 went to the last workspace (${state()})`);
+
+    for (let i = 0; i < 6; i++)
+        await press(Clutter.KEY_Super_L, Clutter.KEY_Page_Up);
+    await popupGone();
+    check(wsOn(1) === ws0 && wsOn(0) === ws0, `6x Super+PgUp on m1: back to ws0 even though m0 shows it (${state()})`);
+
+    await pointerTo(0);
+    await press(Clutter.KEY_Super_L, Clutter.KEY_Page_Down);
+    await popupGone();
+    check(idx(wsOn(0)) === 1 && wsOn(1) === ws0, `Super+PgDn with pointer on m0 moves only m0 (${state()})`);
+
+    // Super+Shift+PgDn moves the focused window on m1 one step right on m1.
+    await activate(ws0, 1);
+    Main.activateWindow(c, global.display.get_current_time_roundtrip());
+    await sleep(400);
+    await pointerTo(1);
+    const m0Before = wsOn(0);
+    await press(Clutter.KEY_Super_L, Clutter.KEY_Shift_L, Clutter.KEY_Page_Down);
+    await popupGone();
+    check(idx(c.get_workspace()) === 1 && wsOn(1) === c.get_workspace() && shown(c),
+        `Super+Shift+PgDn: C moved to m1's next workspace and m1 followed (${state()})`);
+    check(wsOn(0) === m0Before, 'm0 untouched by moving C');
+    check(manager.n_workspaces <= 4, `workspace count still sane (${state()})`);
+
     a.kill();
     c.kill();
     print('PMW_NESTED_CHECK_PASS');

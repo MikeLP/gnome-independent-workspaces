@@ -165,6 +165,41 @@ export async function run() {
         .filter(w => !w.on_all_workspaces && w.get_workspace() && owners.ownerOf(w.get_workspace()) !== w.get_monitor());
     check(bad.length === 0, `every window on a workspace owned by its monitor (${bad.map(w => w.get_title())})`);
 
+    // 11. Overview: every monitor's strip and thumbnails hold its own list only
+    Main.overview.show();
+    await waitFor(() => Main.overview.visible && !Main.overview.animationInProgress, 'overview shown');
+    await sleep(400);
+    const controls = Main.overview._overview._controls;
+    const display = controls._workspacesDisplay;
+    const ids = wss => JSON.stringify(wss.map(w => w.index()));
+    const priStrip = display._workspacesViews[pri]._workspaces.map(w => w.metaWorkspace);
+    const secStrip = display._workspacesViews[sec]._workspacesView._workspaces.map(w => w.metaWorkspace);
+    check(ids(priStrip) === ids(list(pri)), `overview strip on primary = its list ${ids(priStrip)}`);
+    check(ids(secStrip) === ids(list(sec)), `overview strip on sec = its list ${ids(secStrip)}`);
+    const priThumbs = controls._thumbnailsBox._thumbnails.map(t => t.metaWorkspace);
+    const secThumbs = display._workspacesViews[sec]._thumbnails._thumbnails.map(t => t.metaWorkspace);
+    check(ids(priThumbs) === ids(list(pri)) && ids(secThumbs) === ids(list(sec)),
+        `thumbnails per monitor: primary ${ids(priThumbs)}, sec ${ids(secThumbs)}`);
+
+    const secBefore = local(sec);
+    const priBefore = wsOn(pri);
+    const forward = secBefore < list(sec).length - 1;
+    await pointerTo(sec);
+    vptr.notify_discrete_scroll(GLib.get_monotonic_time(),
+        forward ? Clutter.ScrollDirection.DOWN : Clutter.ScrollDirection.UP, Clutter.ScrollSource.WHEEL);
+    await sleep(700);
+    check(local(sec) === secBefore + (forward ? 1 : -1) && wsOn(pri) === priBefore,
+        `overview wheel on sec: moved within its own list ${secBefore} -> ${local(sec)}, primary untouched (${state()})`);
+    const secAdj = display._workspacesViews[sec].scrollAdjustment;
+    check(Math.round(secAdj.value) === local(sec) && secAdj.upper === list(sec).length,
+        `sec overview scroll is in its own list (${secAdj.value}/${secAdj.upper})`);
+
+    const beforeHide = state();
+    Main.overview.hide();
+    await waitFor(() => !Main.overview.visible && !Main.overview.animationInProgress, 'overview hidden');
+    await sleep(500);
+    check(state() === beforeHide, `leaving the overview switched nothing (${beforeHide} -> ${state()})`);
+
     a.kill();
     b.kill();
     await settle();

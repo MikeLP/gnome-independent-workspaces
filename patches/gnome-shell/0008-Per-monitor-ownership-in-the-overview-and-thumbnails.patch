@@ -1,0 +1,408 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
+Date: Wed, 18 Nov 2026 20:02:39 -0700
+Subject: [PATCH 8/8] Per-monitor ownership in the overview and thumbnails
+
+Each monitor's overview strip and thumbnails hold only the workspaces it
+owns, with scroll positions in that list; wheel/keys/swipes in the
+overview move within it; dropping between thumbnails creates a workspace
+for that monitor without shifting other monitors' windows. Views cope
+with an empty list at startup, before workspaces are handed out.
+workspaceOwners: detect removed workspaces without index() (mutter
+asserts on it).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ js/ui/overviewControls.js   |  7 ++-
+ js/ui/workspaceOwners.js    |  8 ++-
+ js/ui/workspaceThumbnail.js | 76 +++++++++++++++++++++++++---
+ js/ui/workspacesView.js     | 99 +++++++++++++++++++++++++------------
+ 4 files changed, 148 insertions(+), 42 deletions(-)
+
+diff --git a/js/ui/overviewControls.js b/js/ui/overviewControls.js
+index d7ef077a0..50e68a4c7 100644
+--- a/js/ui/overviewControls.js
++++ b/js/ui/overviewControls.js
+@@ -9,6 +9,7 @@ import St from 'gi://St';
+ import * as AppDisplay from './appDisplay.js';
+ import * as Dash from './dash.js';
+ import * as Main from './main.js';
++import * as WorkspaceOwners from './workspaceOwners.js';
+ import * as Overview from './overview.js';
+ import * as Search from './search.js';
+ import * as SearchController from './searchController.js';
+@@ -341,7 +342,11 @@ class ControlsManager extends St.Widget {
+ 
+         this.dash = new Dash.Dash();
+ 
+-        this._workspaceAdjustment = Main.createWorkspacesAdjustment(this);
++        // Per-monitor ownership: the primary's overview and thumbnails work
++        // with the primary monitor's own list of workspaces.
++        this._workspaceAdjustment = WorkspaceOwners.enabled()
++            ? Main.createMonitorWorkspacesAdjustment(this, () => Main.layoutManager.primaryIndex, {local: true})
++            : Main.createWorkspacesAdjustment(this);
+ 
+         this._stateAdjustment = new OverviewAdjustment(this);
+         this._stateAdjustment.connectObject('notify::value',
+diff --git a/js/ui/workspaceOwners.js b/js/ui/workspaceOwners.js
+index 859ed4fa9..f3567d550 100644
+--- a/js/ui/workspaceOwners.js
++++ b/js/ui/workspaceOwners.js
+@@ -64,9 +64,15 @@ class WorkspaceOwners extends Signals.EventEmitter {
+     }
+ 
+     _dropDead() {
++        // Compare with the live list: index() on a removed workspace trips a
++        // mutter assertion.
++        const {workspaceManager} = global;
++        const live = new Set();
++        for (let i = 0; i < workspaceManager.n_workspaces; i++)
++            live.add(workspaceManager.get_workspace_by_index(i));
+         let changed = false;
+         for (const ws of [...this._owner.keys()]) {
+-            if (ws.index() < 0) {
++            if (!live.has(ws)) {
+                 this._owner.delete(ws);
+                 changed = true;
+             }
+diff --git a/js/ui/workspaceThumbnail.js b/js/ui/workspaceThumbnail.js
+index 712b2d13d..bdfec8197 100644
+--- a/js/ui/workspaceThumbnail.js
++++ b/js/ui/workspaceThumbnail.js
+@@ -9,6 +9,7 @@ import Graphene from 'gi://Graphene';
+ 
+ import * as DND from './dnd.js';
+ import * as Main from './main.js';
++import * as WorkspaceOwners from './workspaceOwners.js';
+ import {TransientSignalHolder} from '../misc/signalTracker.js';
+ import * as Util from '../misc/util.js';
+ import * as Workspace from './workspace.js';
+@@ -893,12 +894,26 @@ export const ThumbnailsBox = GObject.registerClass({
+             let newWorkspaceIndex;
+             [newWorkspaceIndex, this._dropPlaceholderPos] = [this._dropPlaceholderPos, -1];
+             this._spliceIndex = newWorkspaceIndex;
+-
+-            Main.wm.insertWorkspace(newWorkspaceIndex);
++            // Position among this box's thumbnails (equals the global index
++            // unless workspaces are owned per monitor).
++            const localPos = newWorkspaceIndex;
++
++            if (WorkspaceOwners.enabled()) {
++                // A new workspace for this monitor, placed before the one at
++                // the drop position, without shifting other monitors' windows.
++                const owners = WorkspaceOwners.get();
++                const list = owners.listFor(this._monitorIndex);
++                const ws = owners.appendFor(this._monitorIndex);
++                if (list[localPos])
++                    global.workspace_manager.reorder_workspace(ws, list[localPos].index());
++                newWorkspaceIndex = ws.index();
++            } else {
++                Main.wm.insertWorkspace(newWorkspaceIndex);
++            }
+ 
+             if (isWindow) {
+                 // Move the window to our monitor first if necessary.
+-                const thumbMonitor = this._thumbnails[newWorkspaceIndex].monitorIndex;
++                const thumbMonitor = this._thumbnails[localPos]?.monitorIndex ?? this._monitorIndex;
+                 Main.moveWindowToMonitorAndWorkspace(source.metaWindow,
+                     thumbMonitor, newWorkspaceIndex, true);
+             } else if (source.app && source.app.can_open_new_window()) {
+@@ -927,10 +942,12 @@ export const ThumbnailsBox = GObject.registerClass({
+ 
+             // Start the animation on the workspace (which is actually
+             // an old one which just became empty)
+-            const thumbnail = this._thumbnails[newWorkspaceIndex];
+-            this._setThumbnailState(thumbnail, ThumbnailState.NEW);
+-            thumbnail.slide_position = 1;
+-            thumbnail.collapse_fraction = 1;
++            const thumbnail = this._thumbnails[localPos];
++            if (thumbnail) {
++                this._setThumbnailState(thumbnail, ThumbnailState.NEW);
++                thumbnail.slide_position = 1;
++                thumbnail.collapse_fraction = 1;
++            }
+ 
+             this._queueUpdateStates();
+ 
+@@ -958,6 +975,10 @@ export const ThumbnailsBox = GObject.registerClass({
+             }, this._transientSignalHolder);
+         Main.overview.connectObject('windows-restacked',
+             this._syncStacking.bind(this), this._transientSignalHolder);
++        if (WorkspaceOwners.enabled()) {
++            WorkspaceOwners.get().connectObject('changed',
++                () => this._rebuildOwnedThumbnails(), this._transientSignalHolder);
++        }
+ 
+         this._targetScale = 0;
+         this._scale = 0;
+@@ -968,7 +989,10 @@ export const ThumbnailsBox = GObject.registerClass({
+         for (const key in ThumbnailState)
+             this._stateCounts[ThumbnailState[key]] = 0;
+ 
+-        this.addThumbnails(0, workspaceManager.n_workspaces);
++        if (WorkspaceOwners.enabled())
++            this._rebuildOwnedThumbnails();
++        else
++            this.addThumbnails(0, workspaceManager.n_workspaces);
+         this._indicator.show();
+ 
+         this._updateShouldShow();
+@@ -987,7 +1011,43 @@ export const ThumbnailsBox = GObject.registerClass({
+         this._indicator.hide();
+     }
+ 
++    // Per-monitor ownership: thumbnails for this monitor's own workspaces,
++    // rebuilt whenever that list changes (no add/remove animation).
++    _rebuildOwnedThumbnails() {
++        const wanted = WorkspaceOwners.get().listFor(this._monitorIndex);
++        const current = this._thumbnails.map(t => t.metaWorkspace);
++        if (wanted.length === current.length && wanted.every((ws, i) => ws === current[i]))
++            return;
++
++        for (const thumbnail of this._thumbnails)
++            thumbnail.destroy();
++        this._thumbnails = [];
++        for (const key in ThumbnailState)
++            this._stateCounts[ThumbnailState[key]] = 0;
++
++        for (const metaWorkspace of wanted) {
++            const thumbnail = new WorkspaceThumbnail(metaWorkspace, this._monitorIndex);
++            thumbnail.setPorthole(
++                this._porthole.x, this._porthole.y,
++                this._porthole.width, this._porthole.height);
++            thumbnail.state = ThumbnailState.NORMAL;
++            this._stateCounts[thumbnail.state]++;
++            this._thumbnails.push(thumbnail);
++            this.add_child(thumbnail);
++        }
++        this.set_child_above_sibling(this._indicator, null);
++        this._spliceIndex = -1;
++        this._queueUpdateStates();
++        this._updateShouldShow();
++        this._updateIndicator();
++        this.queue_relayout();
++    }
++
+     _workspacesChanged() {
++        if (WorkspaceOwners.enabled()) {
++            this._rebuildOwnedThumbnails();
++            return;
++        }
+         const validThumbnails =
+             this._thumbnails.filter(t => t.state <= ThumbnailState.NORMAL);
+         const workspaceManager = global.workspace_manager;
+diff --git a/js/ui/workspacesView.js b/js/ui/workspacesView.js
+index fc29ffc54..b0ae21911 100644
+--- a/js/ui/workspacesView.js
++++ b/js/ui/workspacesView.js
+@@ -9,6 +9,7 @@ import St from 'gi://St';
+ import * as Layout from './layout.js';
+ 
+ import * as Main from './main.js';
++import * as WorkspaceOwners from './workspaceOwners.js';
+ import * as OverviewControls from './overviewControls.js';
+ import * as SwipeTracker from './swipeTracker.js';
+ import * as Util from '../misc/util.js';
+@@ -112,6 +113,10 @@ class WorkspacesView extends WorkspacesViewBase {
+ 
+         this._workspaces = [];
+         this._updateWorkspaces();
++        if (WorkspaceOwners.enabled()) {
++            WorkspaceOwners.get().connectObject('changed',
++                this._updateWorkspaces.bind(this), this);
++        }
+         workspaceManager.connectObject(
+             'notify::n-workspaces', this._updateWorkspaces.bind(this),
+             'workspaces-reordered', () => {
+@@ -126,8 +131,28 @@ class WorkspacesView extends WorkspacesViewBase {
+             this._activeWorkspaceChanged.bind(this), this);
+     }
+ 
++    // The workspaces this view shows: with per-monitor ownership only its
++    // monitor's own, otherwise all of them.
++    _viewWorkspaces() {
++        if (WorkspaceOwners.enabled())
++            return WorkspaceOwners.get().listFor(this._monitorIndex);
++        const {workspaceManager} = global;
++        return Array.from({length: workspaceManager.n_workspaces},
++            (_, i) => workspaceManager.get_workspace_by_index(i));
++    }
++
++    // Position of the monitor's active workspace in this view.
++    _activeIndex() {
++        if (WorkspaceOwners.enabled()) {
++            const owners = WorkspaceOwners.get();
++            return Math.max(0, owners.localIndex(this._monitorIndex,
++                owners.activeFor(this._monitorIndex)));
++        }
++        return Main.getActiveWorkspaceIndexForMonitor(this._monitorIndex);
++    }
++
+     _getFirstFitAllWorkspaceBox(box, spacing, vertical) {
+-        const {nWorkspaces} = global.workspaceManager;
++        const nWorkspaces = this._workspaces.length;
+         const [width, height] = box.get_size();
+         const [workspace] = this._workspaces;
+ 
+@@ -389,7 +414,7 @@ class WorkspacesView extends WorkspacesViewBase {
+     }
+ 
+     getActiveWorkspace() {
+-        const active = Main.getActiveWorkspaceIndexForMonitor(this._monitorIndex);
++        const active = this._activeIndex();
+         return this._workspaces[active];
+     }
+ 
+@@ -404,7 +429,7 @@ class WorkspacesView extends WorkspacesViewBase {
+     }
+ 
+     _scrollToActive() {
+-        const active = Main.getActiveWorkspaceIndexForMonitor(this._monitorIndex);
++        const active = this._activeIndex();
+ 
+         this._animating = true;
+         this._updateVisibility();
+@@ -421,7 +446,7 @@ class WorkspacesView extends WorkspacesViewBase {
+     }
+ 
+     _updateVisibility() {
+-        const active = Main.getActiveWorkspaceIndexForMonitor(this._monitorIndex);
++        const active = this._activeIndex();
+ 
+         const fitMode = this._fitModeAdjustment.value;
+         const singleFitMode = fitMode === FitMode.SINGLE;
+@@ -438,38 +463,37 @@ class WorkspacesView extends WorkspacesViewBase {
+ 
+     _raiseActiveWorkspace() {
+         const activeWorkspace = this.getActiveWorkspace();
++        // With ownership a monitor's list can be empty for a moment at
++        // startup, before workspaces are handed out.
++        if (!activeWorkspace)
++            return;
+         this.set_child_above_sibling(activeWorkspace, null);
+     }
+ 
+     _updateWorkspaces() {
+-        const workspaceManager = global.workspace_manager;
+-        const newNumWorkspaces = workspaceManager.n_workspaces;
+-
+-        for (let j = 0; j < newNumWorkspaces; j++) {
+-            const metaWorkspace = workspaceManager.get_workspace_by_index(j);
+-            let workspace;
++        // Keep one Workspace actor per workspace this view shows, in order.
++        const wanted = this._viewWorkspaces();
++        const existing = new Map(this._workspaces.map(w => [w.metaWorkspace, w]));
++
++        for (const [metaWorkspace, workspace] of existing) {
++            if (!wanted.includes(metaWorkspace)) { /* removed */
++                workspace.destroy();
++                existing.delete(metaWorkspace);
++            }
++        }
+ 
+-            if (j >= this._workspaces.length) { /* added */
++        this._workspaces = wanted.map(metaWorkspace => {
++            let workspace = existing.get(metaWorkspace);
++            if (!workspace) { /* added */
+                 workspace = new Workspace.Workspace(
+                     metaWorkspace,
+                     this._monitorIndex,
+                     this._overviewAdjustment);
+                 this.add_child(workspace);
+-                this._workspaces[j] = workspace;
+-            } else  {
+-                workspace = this._workspaces[j];
+-
+-                if (workspace.metaWorkspace !== metaWorkspace) { /* removed */
+-                    workspace.destroy();
+-                    this._workspaces.splice(j, 1);
+-                } /* else kept */
+             }
+-        }
+-
+-        for (let j = this._workspaces.length - 1; j >= newNumWorkspaces; j--) {
+-            this._workspaces[j].destroy();
+-            this._workspaces.splice(j, 1);
+-        }
++            return workspace;
++        });
++        this._workspaces.forEach((ws, i) => this.set_child_at_index(ws, i));
+ 
+         this._updateWorkspacesState();
+         this._updateVisibility();
+@@ -514,7 +538,7 @@ class WorkspacesView extends WorkspacesViewBase {
+             adj.get_transition('value') === null && !this._gestureActive &&
+             (!Meta.prefs_get_per_monitor_workspaces?.() || Main.overview.visible);
+ 
+-        const active = Main.getActiveWorkspaceIndexForMonitor(this._monitorIndex);
++        const active = this._activeIndex();
+         let current = Math.round(adj.value);
+ 
+         if (allowSwitch && active !== current) {
+@@ -614,7 +638,7 @@ class SecondaryMonitorDisplay extends St.Widget {
+         // Per-monitor workspaces: this monitor scrolls through its own
+         // workspaces, not the primary's.
+         this._scrollAdjustment = Meta.prefs_get_per_monitor_workspaces?.()
+-            ? Main.createMonitorWorkspacesAdjustment(this, monitorIndex)
++            ? Main.createMonitorWorkspacesAdjustment(this, monitorIndex, {local: true})
+             : scrollAdjustment;
+ 
+         this._thumbnails = new ThumbnailsBox(
+@@ -932,6 +956,8 @@ export class WorkspacesDisplay extends St.Widget {
+     }
+ 
+     _workspacesReordered() {
++        if (WorkspaceOwners.enabled())
++            return; // per-monitor adjustments follow their monitors themselves
+         const workspaceManager = global.workspace_manager;
+ 
+         this._scrollAdjustment.value =
+@@ -941,6 +967,8 @@ export class WorkspacesDisplay extends St.Widget {
+     _activeWorkspaceChanged(_wm, _from, to, _direction) {
+         if (this._gestureActive)
+             return;
++        if (WorkspaceOwners.enabled())
++            return; // per-monitor adjustments follow their monitors themselves
+ 
+         // With per-monitor workspaces 'switch-workspace' also fires for
+         // switches on other monitors. The overview's shared scroll position
+@@ -1010,8 +1038,9 @@ export class WorkspacesDisplay extends St.Widget {
+         }
+ 
+         const progress = adjustment.value / adjustment.page_size;
++        // Snap points over the workspaces of this adjustment's list.
+         const points = Array.from(
+-            {length: workspaceManager.n_workspaces}, (v, i) => i);
++            {length: Math.round(adjustment.upper)}, (v, i) => i);
+ 
+         tracker.confirmSwipe(distance, points, progress, Math.round(progress));
+ 
+@@ -1025,9 +1054,11 @@ export class WorkspacesDisplay extends St.Widget {
+ 
+     _switchWorkspaceEnd(tracker, duration, endProgress) {
+         const workspaceManager = global.workspace_manager;
+-        const newWs = workspaceManager.get_workspace_by_index(endProgress);
+-        const adjustment = this._gestureAdjustment ?? this._scrollAdjustment;
+         const monitor = this._gestureMonitor ?? -1;
++        const newWs = WorkspaceOwners.enabled() && monitor >= 0
++            ? WorkspaceOwners.get().listFor(monitor)[endProgress]
++            : workspaceManager.get_workspace_by_index(endProgress);
++        const adjustment = this._gestureAdjustment ?? this._scrollAdjustment;
+ 
+         adjustment.ease(endProgress, {
+             mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+@@ -1186,8 +1217,12 @@ export class WorkspacesDisplay extends St.Widget {
+         if (!this.reactive)
+             return Clutter.EVENT_PROPAGATE;
+ 
+-        // Per-monitor workspaces: from the workspace of the pointer's monitor.
+-        const ws = Main.wm._perMonitorActiveWorkspace().get_neighbor(which);
++        // Per-monitor workspaces: from the workspace of the pointer's monitor
++        // (and within its own list with ownership).
++        const current = Main.wm._perMonitorActiveWorkspace();
++        const ws = WorkspaceOwners.enabled()
++            ? WorkspaceOwners.get().neighbor(current, which)
++            : current.get_neighbor(which);
+         if (ws)
+             Main.wm.actionMoveWorkspace(ws);
+ 

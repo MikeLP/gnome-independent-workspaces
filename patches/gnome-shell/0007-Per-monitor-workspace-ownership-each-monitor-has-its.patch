@@ -1,0 +1,707 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
+Date: Wed, 18 Nov 2026 19:50:02 -0700
+Subject: [PATCH 7/8] Per-monitor workspace ownership: each monitor has its own
+ list (macOS-like)
+
+New workspaceOwners.js: every workspace has an owner monitor (mutter's
+global list is unchanged). reconcile() keeps: each monitor owns >= 1
+workspace, shows only its own, windows sit on their owner's workspaces.
+
+- Dynamic workspaces per monitor: own empty trailing workspace, only own
+  empty ones dropped, never the shown one.
+- Keys (incl. Home/End and moving windows), Super+scroll, window menu and
+  desktop swipes navigate the monitor's own list; moving a window back
+  from the first workspace makes a new one for that monitor without
+  shifting other monitors' windows.
+- Top-bar dots, secondary bar and switcher popup count the monitor's own
+  workspaces.
+- PMW_SHARED_WORKSPACES=1 restores one shared list.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ js/js-resources.gresource.xml   |   1 +
+ js/ui/main.js                   |  37 +++--
+ js/ui/panel.js                  |   8 +-
+ js/ui/windowManager.js          | 104 ++++++++++++--
+ js/ui/windowMenu.js             |  22 +--
+ js/ui/workspaceAnimation.js     |   5 +
+ js/ui/workspaceOwners.js        | 238 ++++++++++++++++++++++++++++++++
+ js/ui/workspaceSwitcherPopup.js |  17 ++-
+ 8 files changed, 402 insertions(+), 30 deletions(-)
+ create mode 100644 js/ui/workspaceOwners.js
+
+diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
+index 9b9253bc5..6715edd3e 100644
+--- a/js/js-resources.gresource.xml
++++ b/js/js-resources.gresource.xml
+@@ -137,6 +137,7 @@
+     <file>ui/windowPreview.js</file>
+     <file>ui/workspace.js</file>
+     <file>ui/workspaceAnimation.js</file>
++    <file>ui/workspaceOwners.js</file>
+     <file>ui/workspacesView.js</file>
+     <file>ui/workspaceSwitcherPopup.js</file>
+     <file>ui/workspaceThumbnail.js</file>
+diff --git a/js/ui/main.js b/js/ui/main.js
+index ef7c79e5b..6a17a95d7 100644
+--- a/js/ui/main.js
++++ b/js/ui/main.js
+@@ -26,6 +26,7 @@ import * as OsdMonitorLabeler from './osdMonitorLabeler.js';
+ import * as Overview from './overview.js';
+ import * as PadOsd from './padOsd.js';
+ import * as Panel from './panel.js';
++import * as WorkspaceOwners from './workspaceOwners.js';
+ import * as RunDialog from './runDialog.js';
+ import * as WelcomeDialog from './welcomeDialog.js';
+ import * as Layout from './layout.js';
+@@ -576,9 +577,21 @@ export function getActiveWorkspaceIndexForMonitor(monitorIndex) {
+  * @param {number} monitorIndex
+  * @returns {St.Adjustment}
+  */
+-export function createMonitorWorkspacesAdjustment(actor, monitorIndex) {
++export function createMonitorWorkspacesAdjustment(actor, monitorIndex, {local = false} = {}) {
+     const {workspaceManager} = global;
+-    const current = () => getActiveWorkspaceIndexForMonitor(monitorIndex);
++    const monitor = typeof monitorIndex === 'function' ? monitorIndex : () => monitorIndex;
++    // local: positions in the monitor's own list of workspaces (ownership),
++    // used by indicators. Otherwise global workspace indices.
++    const owned = () => local && WorkspaceOwners.enabled();
++    const current = () => {
++        if (!owned())
++            return getActiveWorkspaceIndexForMonitor(monitor());
++        const owners = WorkspaceOwners.get();
++        return Math.max(0, owners.localIndex(monitor(), owners.activeFor(monitor())));
++    };
++    const upper = () => owned()
++        ? Math.max(1, WorkspaceOwners.get().listFor(monitor()).length)
++        : workspaceManager.n_workspaces;
+     const adjustment = new St.Adjustment({
+         actor,
+         value: current(),
+@@ -586,7 +599,7 @@ export function createMonitorWorkspacesAdjustment(actor, monitorIndex) {
+         page_increment: 1,
+         page_size: 1,
+         step_increment: 0,
+-        upper: workspaceManager.n_workspaces,
++        upper: upper(),
+     });
+     adjustment.pmwHeld = false;
+ 
+@@ -605,14 +618,22 @@ export function createMonitorWorkspacesAdjustment(actor, monitorIndex) {
+         }
+     };
+ 
++    const resize = () => {
++        adjustment.upper = upper();
++        sync(false);
++    };
+     workspaceManager.connectObject(
+-        'notify::n-workspaces', () => {
+-            adjustment.upper = workspaceManager.n_workspaces;
+-            sync(false);
++        'notify::n-workspaces', resize,
++        'workspaces-reordered', resize,
++        'monitor-workspace-changed', () => {
++            adjustment.upper = upper();
++            sync(true);
+         },
+-        'workspaces-reordered', () => sync(false),
+-        'monitor-workspace-changed', () => sync(true),
+         actor);
++    if (local && WorkspaceOwners.enabled())
++        WorkspaceOwners.get().connectObject('changed', resize, actor);
++    if (typeof monitorIndex === 'function')
++        layoutManager.connectObject('monitors-changed', resize, actor);
+ 
+     return adjustment;
+ }
+diff --git a/js/ui/panel.js b/js/ui/panel.js
+index 40175d160..cf40f328f 100644
+--- a/js/ui/panel.js
++++ b/js/ui/panel.js
+@@ -11,6 +11,7 @@ import * as CtrlAltTab from './ctrlAltTab.js';
+ import * as DND from './dnd.js';
+ import * as PopupMenu from './popupMenu.js';
+ import * as PanelMenu from './panelMenu.js';
++import * as WorkspaceOwners from './workspaceOwners.js';
+ import {QuickSettingsMenu, SystemIndicator} from './quickSettings.js';
+ import * as Main from './main.js';
+ import * as Util from '../misc/util.js';
+@@ -216,7 +217,7 @@ class SecondaryMonitorBar extends St.Widget {
+ 
+         this._monitorIndex = monitor.index;
+         this._indicators = new WorkspaceIndicators(
+-            Main.createMonitorWorkspacesAdjustment(this, monitor.index));
++            Main.createMonitorWorkspacesAdjustment(this, monitor.index, {local: true}));
+ 
+         this._button = new St.Button({
+             name: 'panelActivities',
+@@ -310,7 +311,10 @@ class ActivitiesButton extends PanelMenu.Button {
+             accessible_name: _('Activities'),
+         });
+ 
+-        this.add_child(new WorkspaceIndicators());
++        // Per-monitor ownership: the primary monitor's own workspaces only.
++        this.add_child(new WorkspaceIndicators(WorkspaceOwners.enabled()
++            ? Main.createMonitorWorkspacesAdjustment(this, () => Main.layoutManager.primaryIndex, {local: true})
++            : null));
+ 
+         Main.overview.connectObject('showing',
+             () => this.add_style_pseudo_class('checked'),
+diff --git a/js/ui/windowManager.js b/js/ui/windowManager.js
+index f145e5f53..9f32b7109 100644
+--- a/js/ui/windowManager.js
++++ b/js/ui/windowManager.js
+@@ -20,6 +20,7 @@ import * as CloseDialog from './closeDialog.js';
+ import * as SwitchMonitor from './switchMonitor.js';
+ import * as IBusManager from '../misc/ibusManager.js';
+ import * as WorkspaceAnimation from './workspaceAnimation.js';
++import * as WorkspaceOwners from './workspaceOwners.js';
+ 
+ import * as Main from './main.js';
+ 
+@@ -236,6 +237,10 @@ class WorkspaceTracker {
+         if (this._pauseWorkspaceCheck)
+             return GLib.SOURCE_CONTINUE;
+ 
++        const owned = WorkspaceOwners.enabled();
++        if (owned)
++            WorkspaceOwners.get().reconcile();
++
+         for (i = 0; i < this._workspaces.length; i++) {
+             const lastRemoved = this._workspaces[i]._lastRemovedWindow;
+             if ((lastRemoved &&
+@@ -267,6 +272,12 @@ class WorkspaceTracker {
+             emptyWorkspaces[workspaceIndex] = false;
+         }
+ 
++        if (owned) {
++            this._checkOwnedWorkspaces(emptyWorkspaces);
++            this._checkWorkspacesId = 0;
++            return GLib.SOURCE_REMOVE;
++        }
++
+         // If we don't have an empty workspace at the end, add one
+         if (!emptyWorkspaces[emptyWorkspaces.length - 1]) {
+             workspaceManager.append_new_workspace(false, global.get_current_time());
+@@ -308,6 +319,39 @@ class WorkspaceTracker {
+         return GLib.SOURCE_REMOVE;
+     }
+ 
++    // Per-monitor ownership: the stock rules, applied to each monitor's own
++    // list. Every monitor keeps one empty workspace at the end of its list,
++    // never loses the one it shows, and drops its other empty ones.
++    _checkOwnedWorkspaces(emptyWorkspaces) {
++        const owners = WorkspaceOwners.get();
++        const workspaceManager = global.workspace_manager;
++        const isEmpty = ws => emptyWorkspaces[ws.index()] ?? true;
++        const toRemove = [];
++
++        for (let m = 0; m < global.display.get_n_monitors(); m++) {
++            const list = owners.listFor(m);
++            const flags = list.map(isEmpty);
++            if (!flags.length || !flags[flags.length - 1]) {
++                list.push(owners.appendFor(m));
++                flags.push(true);
++            }
++            const lastEmptyIndex = flags.lastIndexOf(false) + 1;
++            const activeIndex = list.indexOf(owners.activeFor(m));
++            if (activeIndex >= 0)
++                flags[activeIndex] = false;
++            for (let i = 0; i < list.length; i++) {
++                if (flags[i] && i !== lastEmptyIndex)
++                    toRemove.push(list[i]);
++            }
++        }
++
++        toRemove.sort((a, b) => b.index() - a.index());
++        for (const ws of toRemove) {
++            if (ws.index() >= 0 && workspaceManager.n_workspaces > 1)
++                workspaceManager.remove_workspace(ws, global.get_current_time());
++        }
++    }
++
+     keepWorkspaceAlive(workspace, duration) {
+         if (workspace._keepAliveId)
+             GLib.source_remove(workspace._keepAliveId);
+@@ -1807,7 +1851,9 @@ export class WindowManager {
+             return;
+ 
+         let [action,,, target] = binding.get_name().split('-');
++        const rawTarget = target;
+         const currentWs = this._perMonitorActiveWorkspace(action === 'move' ? window : null);
++        const owned = WorkspaceOwners.enabled();
+         let newWs;
+         let direction;
+         const vertical = workspaceManager.layout_rows === -1;
+@@ -1840,7 +1886,7 @@ export class WindowManager {
+                 prependTarget = 'right';
+             else
+                 prependTarget = 'left';
+-            if (currentWs.index() === 0 &&
++            if (!owned && currentWs.index() === 0 &&
+                 action === 'move' && target === prependTarget &&
+                 this._isWorkspacePrepended === false) {
+                 this.insertWorkspace(0);
+@@ -1870,6 +1916,44 @@ export class WindowManager {
+             }
+         }
+ 
++        if (owned) {
++            // Per-monitor ownership: everything is relative to the acted-on
++            // monitor's own list of workspaces.
++            const owners = WorkspaceOwners.get();
++            const monitor = action === 'move' ? window.get_monitor() : global.display.get_current_monitor();
++            const list = owners.listFor(monitor);
++            const here = list.indexOf(currentWs);
++            const back = vertical ? Meta.MotionDirection.UP
++                : rtl ? Meta.MotionDirection.RIGHT : Meta.MotionDirection.LEFT;
++            const forward = vertical ? Meta.MotionDirection.DOWN
++                : rtl ? Meta.MotionDirection.LEFT : Meta.MotionDirection.RIGHT;
++
++            if (rawTarget === 'last') {
++                newWs = list.at(-1);
++                direction = forward;
++            } else if (isNaN(rawTarget)) {
++                direction = Meta.MotionDirection[rawTarget.toUpperCase()];
++                // Moving a window back from the first workspace makes a new
++                // one for this monitor in front, without shifting the windows
++                // of other monitors (insertWorkspace() would).
++                if (action === 'move' && direction === back && here === 0 &&
++                    this._isWorkspacePrepended === false) {
++                    const ws = owners.appendFor(monitor);
++                    workspaceManager.reorder_workspace(ws, list[0].index());
++                    this._isWorkspacePrepended = true;
++                    newWs = ws;
++                } else {
++                    newWs = owners.neighbor(currentWs, direction);
++                }
++            } else {
++                const n = parseInt(rawTarget) - 1;
++                newWs = list[n];
++                direction = here > n ? back : forward;
++            }
++            if (!newWs)
++                return;
++        }
++
+         if (workspaceManager.layout_rows === -1 &&
+             direction !== Meta.MotionDirection.UP &&
+             direction !== Meta.MotionDirection.DOWN)
+@@ -1961,29 +2045,31 @@ export class WindowManager {
+         const vertical = workspaceManager.layout_rows === -1;
+         const rtl = Clutter.get_default_text_direction() === Clutter.TextDirection.RTL;
+         const activeWs = this._perMonitorActiveWorkspace();
++        const owners = WorkspaceOwners.enabled() ? WorkspaceOwners.get() : null;
++        const neighbor = d => owners ? owners.neighbor(activeWs, d) : activeWs.get_neighbor(d);
+         let ws;
+         switch (direction) {
+         case Clutter.ScrollDirection.UP:
+             if (vertical)
+-                ws = activeWs.get_neighbor(Meta.MotionDirection.UP);
++                ws = neighbor(Meta.MotionDirection.UP);
+             else if (rtl)
+-                ws = activeWs.get_neighbor(Meta.MotionDirection.RIGHT);
++                ws = neighbor(Meta.MotionDirection.RIGHT);
+             else
+-                ws = activeWs.get_neighbor(Meta.MotionDirection.LEFT);
++                ws = neighbor(Meta.MotionDirection.LEFT);
+             break;
+         case Clutter.ScrollDirection.DOWN:
+             if (vertical)
+-                ws = activeWs.get_neighbor(Meta.MotionDirection.DOWN);
++                ws = neighbor(Meta.MotionDirection.DOWN);
+             else if (rtl)
+-                ws = activeWs.get_neighbor(Meta.MotionDirection.LEFT);
++                ws = neighbor(Meta.MotionDirection.LEFT);
+             else
+-                ws = activeWs.get_neighbor(Meta.MotionDirection.RIGHT);
++                ws = neighbor(Meta.MotionDirection.RIGHT);
+             break;
+         case Clutter.ScrollDirection.LEFT:
+-            ws = activeWs.get_neighbor(Meta.MotionDirection.LEFT);
++            ws = neighbor(Meta.MotionDirection.LEFT);
+             break;
+         case Clutter.ScrollDirection.RIGHT:
+-            ws = activeWs.get_neighbor(Meta.MotionDirection.RIGHT);
++            ws = neighbor(Meta.MotionDirection.RIGHT);
+             break;
+         default:
+             return Clutter.EVENT_PROPAGATE;
+diff --git a/js/ui/windowMenu.js b/js/ui/windowMenu.js
+index f9501aff2..bcbd2418e 100644
+--- a/js/ui/windowMenu.js
++++ b/js/ui/windowMenu.js
+@@ -3,6 +3,7 @@ import Meta from 'gi://Meta';
+ import St from 'gi://St';
+ 
+ import * as Main from './main.js';
++import * as WorkspaceOwners from './workspaceOwners.js';
+ import * as PopupMenu from './popupMenu.js';
+ import * as Screenshot from './screenshot.js';
+ 
+@@ -114,28 +115,33 @@ export class WindowMenu extends PopupMenu.PopupMenu {
+ 
+             if (!isSticky) {
+                 const workspace = window.get_workspace();
+-                if (workspace !== workspace.get_neighbor(Meta.MotionDirection.LEFT)) {
++                // Per-monitor ownership: neighbours in the window's monitor's list.
++                const owners = WorkspaceOwners.enabled() ? WorkspaceOwners.get() : null;
++                const neighbor = dir => owners
++                    ? owners.neighbor(workspace, dir)
++                    : workspace.get_neighbor(dir);
++                if (workspace !== neighbor(Meta.MotionDirection.LEFT)) {
+                     this.addAction(_('Move to Workspace Left'), () => {
+                         const dir = Meta.MotionDirection.LEFT;
+-                        window.change_workspace(workspace.get_neighbor(dir));
++                        window.change_workspace(neighbor(dir));
+                     });
+                 }
+-                if (workspace !== workspace.get_neighbor(Meta.MotionDirection.RIGHT)) {
++                if (workspace !== neighbor(Meta.MotionDirection.RIGHT)) {
+                     this.addAction(_('Move to Workspace Right'), () => {
+                         const dir = Meta.MotionDirection.RIGHT;
+-                        window.change_workspace(workspace.get_neighbor(dir));
++                        window.change_workspace(neighbor(dir));
+                     });
+                 }
+-                if (workspace !== workspace.get_neighbor(Meta.MotionDirection.UP)) {
++                if (workspace !== neighbor(Meta.MotionDirection.UP)) {
+                     this.addAction(_('Move to Workspace Up'), () => {
+                         const dir = Meta.MotionDirection.UP;
+-                        window.change_workspace(workspace.get_neighbor(dir));
++                        window.change_workspace(neighbor(dir));
+                     });
+                 }
+-                if (workspace !== workspace.get_neighbor(Meta.MotionDirection.DOWN)) {
++                if (workspace !== neighbor(Meta.MotionDirection.DOWN)) {
+                     this.addAction(_('Move to Workspace Down'), () => {
+                         const dir = Meta.MotionDirection.DOWN;
+-                        window.change_workspace(workspace.get_neighbor(dir));
++                        window.change_workspace(neighbor(dir));
+                     });
+                 }
+             }
+diff --git a/js/ui/workspaceAnimation.js b/js/ui/workspaceAnimation.js
+index 2d3500cc8..f8e591d0c 100644
+--- a/js/ui/workspaceAnimation.js
++++ b/js/ui/workspaceAnimation.js
+@@ -10,6 +10,7 @@ import * as SwipeTracker from './swipeTracker.js';
+ import * as Util from '../misc/util.js';
+ 
+ import * as Main from './main.js';
++import * as WorkspaceOwners from './workspaceOwners.js';
+ 
+ export const WINDOW_ANIMATION_TIME = 250;
+ export const WORKSPACE_SPACING = 100;
+@@ -540,6 +541,10 @@ export class WorkspaceAnimationController {
+         if (this._switchData && this._switchData.gestureActivated) {
+             for (const group of this._switchData.monitors)
+                 group.remove_all_transitions();
++        } else if (WorkspaceOwners.enabled()) {
++            // Swipe through this monitor's own workspaces only.
++            this._prepareWorkspaceSwitch(
++                WorkspaceOwners.get().listFor(monitor).map(ws => ws.index()));
+         } else {
+             this._prepareWorkspaceSwitch();
+         }
+diff --git a/js/ui/workspaceOwners.js b/js/ui/workspaceOwners.js
+new file mode 100644
+index 000000000..859ed4fa9
+--- /dev/null
++++ b/js/ui/workspaceOwners.js
+@@ -0,0 +1,238 @@
++// Per-monitor workspaces with ownership (macOS-like Spaces).
++//
++// mutter keeps one global list of workspaces; here every workspace gets an
++// owner monitor, and each monitor works only with the workspaces it owns:
++// its own count, its own empty trailing workspace, its own navigation.
++//
++// Invariants kept by reconcile():
++//  1. every monitor owns at least one workspace;
++//  2. the workspace a monitor shows is owned by that monitor;
++//  3. a workspace's windows sit on its owner monitor (windows moved to
++//     another monitor already adopt that monitor's workspace in mutter).
++//
++// Disable (fall back to one shared list) with PMW_SHARED_WORKSPACES=1.
++
++import GLib from 'gi://GLib';
++import Meta from 'gi://Meta';
++
++import * as Signals from '../misc/signals.js';
++import * as Main from './main.js';
++
++/**
++ * @returns {boolean} whether workspaces are owned per monitor
++ */
++export function enabled() {
++    return (Meta.prefs_get_per_monitor_workspaces?.() ?? false) &&
++        GLib.getenv('PMW_SHARED_WORKSPACES') !== '1';
++}
++
++let _owners = null;
++
++/**
++ * @returns {WorkspaceOwners}
++ */
++export function get() {
++    _owners ??= new WorkspaceOwners();
++    return _owners;
++}
++
++class WorkspaceOwners extends Signals.EventEmitter {
++    constructor() {
++        super();
++
++        // MetaWorkspace (the wrapper is kept alive by this map) -> monitor index
++        this._owner = new Map();
++
++        const {workspaceManager} = global;
++        for (let i = 0; i < workspaceManager.n_workspaces; i++)
++            this._owner.set(workspaceManager.get_workspace_by_index(i), this._primary());
++
++        workspaceManager.connect('workspace-added', (_wm, index) => {
++            const ws = workspaceManager.get_workspace_by_index(index);
++            if (ws && !this._owner.has(ws))
++                this._owner.set(ws, this._pendingOwner ?? this._primary());
++        });
++        workspaceManager.connect('workspace-removed', () => this._dropDead());
++    }
++
++    _primary() {
++        return Main.layoutManager?.primaryIndex ?? 0;
++    }
++
++    _nMonitors() {
++        return global.display.get_n_monitors();
++    }
++
++    _dropDead() {
++        let changed = false;
++        for (const ws of [...this._owner.keys()]) {
++            if (ws.index() < 0) {
++                this._owner.delete(ws);
++                changed = true;
++            }
++        }
++        if (changed)
++            this.emit('changed');
++    }
++
++    ownerOf(ws) {
++        return this._owner.get(ws) ?? this._primary();
++    }
++
++    setOwner(ws, monitor) {
++        if (this._owner.get(ws) === monitor)
++            return;
++        this._owner.set(ws, monitor);
++        this.emit('changed');
++    }
++
++    /**
++     * Append a workspace owned by @monitor (to the end of the global list).
++     *
++     * @param {number} monitor
++     * @returns {Meta.Workspace}
++     */
++    appendFor(monitor) {
++        this._pendingOwner = monitor;
++        let ws;
++        try {
++            ws = global.workspace_manager.append_new_workspace(false, global.get_current_time());
++        } finally {
++            this._pendingOwner = null;
++        }
++        this._owner.set(ws, monitor);
++        this.emit('changed');
++        return ws;
++    }
++
++    /**
++     * @param {number} monitor
++     * @returns {Meta.Workspace[]} the workspaces @monitor owns, in order
++     */
++    listFor(monitor) {
++        const {workspaceManager} = global;
++        const list = [];
++        for (let i = 0; i < workspaceManager.n_workspaces; i++) {
++            const ws = workspaceManager.get_workspace_by_index(i);
++            if (this.ownerOf(ws) === monitor)
++                list.push(ws);
++        }
++        return list;
++    }
++
++    activeFor(monitor) {
++        return global.workspace_manager.get_active_workspace_for_monitor_index(monitor);
++    }
++
++    /**
++     * @param {number} monitor
++     * @param {Meta.Workspace} ws
++     * @returns {number} position of @ws in @monitor's own list, or -1
++     */
++    localIndex(monitor, ws) {
++        return this.listFor(monitor).indexOf(ws);
++    }
++
++    /**
++     * The neighbour of @ws in its owner's list. LEFT/UP go back, RIGHT/DOWN
++     * forward; at either end @ws itself (like Meta.Workspace.get_neighbor).
++     *
++     * @param {Meta.Workspace} ws
++     * @param {Meta.MotionDirection} direction
++     * @returns {Meta.Workspace}
++     */
++    neighbor(ws, direction) {
++        const list = this.listFor(this.ownerOf(ws));
++        const i = list.indexOf(ws);
++        if (i < 0)
++            return ws;
++        const back = direction === Meta.MotionDirection.LEFT ||
++            direction === Meta.MotionDirection.UP;
++        const j = back ? i - 1 : i + 1;
++        return list[j] ?? ws;
++    }
++
++    /**
++     * Restore the invariants after anything that may have broken them:
++     * startup, monitor hotplug, a window moved onto another monitor's
++     * workspace, a workspace activated across monitors.
++     */
++    reconcile() {
++        const {workspaceManager} = global;
++        const nMonitors = this._nMonitors();
++        if (nMonitors < 1)
++            return;
++        this._dropDead();
++        let changed = false;
++        const assign = (ws, m) => {
++            if (this._owner.get(ws) !== m) {
++                this._owner.set(ws, m);
++                changed = true;
++            }
++        };
++
++        // Owners pointing at monitors that no longer exist go to the primary.
++        for (const [ws, m] of this._owner) {
++            if (m >= nMonitors)
++                assign(ws, this._primary());
++        }
++
++        // 3: windows decide. A workspace whose windows all sit on another
++        // monitor moves to that monitor (unless its owner is showing it);
++        // stray windows go to their monitor's current workspace.
++        const windowsByWs = new Map();
++        for (const actor of global.get_window_actors()) {
++            const win = actor.meta_window;
++            if (!win || win.is_override_redirect() || win.on_all_workspaces ||
++                win.get_transient_for() || win.get_monitor() < 0)
++                continue;
++            const ws = win.get_workspace();
++            if (!ws || ws.index() < 0)
++                continue;
++            if (!windowsByWs.has(ws))
++                windowsByWs.set(ws, []);
++            windowsByWs.get(ws).push(win);
++        }
++        for (const [ws, windows] of windowsByWs) {
++            const owner = this.ownerOf(ws);
++            const monitors = new Set(windows.map(w => w.get_monitor()));
++            if (monitors.size === 1) {
++                const [m] = monitors;
++                if (m !== owner && this.activeFor(owner) !== ws)
++                    assign(ws, m);
++            }
++            for (const win of windows) {
++                const m = win.get_monitor();
++                if (m !== this.ownerOf(ws)) {
++                    const target = this.activeFor(m);
++                    if (target && this.ownerOf(target) === m && target !== ws) {
++                        win.change_workspace(target);
++                        changed = true;
++                    }
++                }
++            }
++        }
++
++        // 1 + 2: each monitor shows a workspace it owns.
++        const now = global.get_current_time();
++        for (let m = 0; m < nMonitors; m++) {
++            const shown = this.activeFor(m);
++            if (shown && this.ownerOf(shown) === m)
++                continue;
++            const owner = shown ? this.ownerOf(shown) : -1;
++            const ownerAlsoShowsIt = owner >= 0 && owner !== m && this.activeFor(owner) === shown;
++            if (shown && !ownerAlsoShowsIt && !(windowsByWs.get(shown) ?? []).some(w => w.get_monitor() === owner)) {
++                // Nobody else needs it: it becomes this monitor's.
++                assign(shown, m);
++                continue;
++            }
++            const own = this.listFor(m);
++            const target = own[0] ?? this.appendFor(m);
++            workspaceManager.activate_workspace_for_monitor_index(target, m, now);
++            changed = true;
++        }
++
++        if (changed)
++            this.emit('changed');
++    }
++}
+diff --git a/js/ui/workspaceSwitcherPopup.js b/js/ui/workspaceSwitcherPopup.js
+index d02f7cf27..8aad23843 100644
+--- a/js/ui/workspaceSwitcherPopup.js
++++ b/js/ui/workspaceSwitcherPopup.js
+@@ -6,13 +6,14 @@ import St from 'gi://St';
+ 
+ import * as Layout from './layout.js';
+ import * as Main from './main.js';
++import * as WorkspaceOwners from './workspaceOwners.js';
+ 
+ export const ANIMATION_TIME = 100;
+ const DISPLAY_TIMEOUT = 600;
+ 
+ export const MonitorWorkspaceSwitcherPopup = GObject.registerClass(
+ class MonitorWorkspaceSwitcherPopup extends Clutter.Actor {
+-    constructor(constraint) {
++    constructor(constraint, monitorIndex = -1) {
+         super({
+             offscreen_redirect: Clutter.OffscreenRedirect.ALWAYS,
+             x_expand: true,
+@@ -26,6 +27,7 @@ class MonitorWorkspaceSwitcherPopup extends Clutter.Actor {
+             style_class: 'workspace-switcher',
+         });
+         this.add_child(this._list);
++        this._monitorIndex = monitorIndex;
+     }
+ 
+     redisplay(activeWorkspaceIndex) {
+@@ -33,7 +35,16 @@ class MonitorWorkspaceSwitcherPopup extends Clutter.Actor {
+ 
+         this._list.destroy_all_children();
+ 
+-        for (let i = 0; i < workspaceManager.n_workspaces; i++) {
++        // Per-monitor ownership: this monitor's own workspaces, local position.
++        let nWorkspaces = workspaceManager.n_workspaces;
++        if (this._monitorIndex >= 0 && WorkspaceOwners.enabled()) {
++            const list = WorkspaceOwners.get().listFor(this._monitorIndex);
++            nWorkspaces = list.length;
++            activeWorkspaceIndex = list.indexOf(
++                workspaceManager.get_workspace_by_index(activeWorkspaceIndex));
++        }
++
++        for (let i = 0; i < nWorkspaces; i++) {
+             const indicator = new St.Bin({
+                 style_class: 'ws-switcher-indicator',
+             });
+@@ -63,7 +74,7 @@ class WorkspaceSwitcherPopup extends Clutter.Actor {
+         if (Meta.prefs_get_per_monitor_workspaces?.() && monitorIndex >= 0) {
+             // The other monitors did not switch: no popup there.
+             const constraint = new Layout.MonitorConstraint({index: monitorIndex});
+-            this.add_child(new MonitorWorkspaceSwitcherPopup(constraint));
++            this.add_child(new MonitorWorkspaceSwitcherPopup(constraint, monitorIndex));
+         } else if (Meta.prefs_get_workspaces_only_on_primary()) {
+             const constraint = new Layout.MonitorConstraint({primary: true});
+             this.add_child(new MonitorWorkspaceSwitcherPopup(constraint));

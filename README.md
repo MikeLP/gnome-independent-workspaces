@@ -13,6 +13,9 @@ upstream behaviour.
 
 ## What you get
 
+- **Each monitor has its own list of workspaces**, like macOS Spaces: its own count, its own
+  empty workspace at the end (dynamic workspaces per monitor), its own dots. Opening windows on
+  one monitor never adds workspaces to another.
 - Each monitor has its own current workspace. Super+PgUp/PgDn, Ctrl+Alt+←/→, Super+scroll and
   touchpad swipes act on the monitor under the pointer.
 - Super+Shift+PgUp/PgDn moves the focused window within its own monitor.
@@ -28,17 +31,19 @@ upstream behaviour.
   reserves its height so maximized windows sit below it, and it hides for fullscreen windows.
   The Super+PgUp/PgDn popup appears only on the monitor that switched.
 
-Workspaces come from one shared list, as in GNOME. Each monitor picks which one it shows, and two
-monitors may show the same one, each with its own windows.
+Under the hood mutter still has one global list of workspaces (so X11 apps and everything else keep
+working). gnome-shell gives every workspace an owner monitor and makes each monitor work only with
+its own. To go back to one shared list that every monitor picks from, set
+`PMW_SHARED_WORKSPACES=1` in `session/pmw-gnome-shell`.
 
 ## Status
 
 - Target: Fedora 45 with mutter / gnome-shell **51.1**, Wayland.
 - Used daily on two 4K monitors at scale 2.
 - `tests/run-nested-check.sh` starts a throwaway **headless** shell with two virtual monitors and
-  real windows, then drives it with a virtual keyboard and pointer. It checks switching, visibility,
-  dynamic workspaces, window activation, cross-monitor moves, the overview, the indicators and the
-  popup. It is isolated from your session (own D-Bus bus, own dconf database, nothing on screen).
+  real windows, then drives it with a virtual keyboard and pointer. Two suites: `owned` (default:
+  per-monitor lists, the overview, indicators, self-healing) and `shared` (one shared list: switching,
+  visibility, dynamic workspaces, window activation, cross-monitor moves, overview, popup). It is isolated from your session (own D-Bus bus, own dconf database, nothing on screen).
 - Not covered by the test: touchpad swipes (no virtual touchpad), monitor hotplug, more than two
   monitors.
 - Shell extensions that manage workspaces themselves may not expect per-monitor workspaces.
@@ -87,6 +92,9 @@ GNOME 53) needs a port of the patches.
   `workspaces-only-on-primary` is forced off.
 
 **gnome-shell** (`patches/gnome-shell`)
+- `workspaceOwners.js` assigns every workspace an owner monitor and keeps three rules: each
+  monitor owns at least one workspace, each monitor shows only its own, and windows sit on their
+  monitor's workspaces. A window carried across monitors takes that monitor's workspace.
 - Dynamic-workspace tracking, keybindings and scrolling, the overview (one scroll position per
   monitor), thumbnails, the top-bar indicator, the secondary-monitor bar and the switcher popup
   all work per monitor.

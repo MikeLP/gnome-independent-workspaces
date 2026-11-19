@@ -40,5 +40,10 @@ Done (covered by `tests/run-nested-check.sh`):
 - a window carried to another monitor adopts the workspace that monitor shows; an explicit
   overview drop on a workspace still wins.
 
-Not done yet:
-- the overview and the panel workspace indicator still show a single, global view.
+- each monitor has its own workspace indicator: the top-bar dots show the primary monitor, and a
+  panel-styled bar on every other monitor shows its own (click = overview, scroll = switch it);
+- the overview is per monitor: each monitor shows its own workspace; wheel, keys and swipes in the
+  overview switch only the monitor under the pointer or gesture; leaving the overview switches nothing.
+
+Not covered by the test: touchpad swipes (no virtual touchpad in headless mode). The code path is
+the same as for the wheel, with the monitor taken from the gesture.

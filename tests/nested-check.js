@@ -239,6 +239,75 @@ export async function run() {
     check(wsOn(0) === m0Before, 'm0 untouched by moving C');
     check(manager.n_workspaces <= 4, `workspace count still sane (${state()})`);
 
+    // 10. Indicators and the overview are per monitor.
+    const pri = Main.layoutManager.primaryIndex;
+    const sec = 1 - pri;
+    const bars = Main.secondaryMonitorBars?.bars ?? [];
+    check(bars.length === 1 && bars[0].monitorIndex === sec, `one indicator bar, on the non-primary monitor ${sec}`);
+    const bar = bars[0];
+    const barAdj = bar.indicators._workspacesAdjustment;
+    const panelInd = Main.panel.statusArea.activities.get_children().find(ch => ch._workspacesAdjustment);
+    const panelAdj = panelInd._workspacesAdjustment;
+    const secGeo = global.display.get_monitor_geometry(sec);
+    const secWork = Main.layoutManager.getWorkAreaForMonitor(sec);
+    check(secWork.y >= secGeo.y + bar.height && bar.height > 0,
+        `bar reserves its height on monitor ${sec} (work area y=${secWork.y}, bar h=${bar.height})`);
+
+    await activate(ws0, pri);
+    const last = manager.get_workspace_by_index(manager.n_workspaces - 1);
+    await activate(last, sec);
+    await sleep(400);
+    check(Math.round(barAdj.value) === idx(wsOn(sec)) && Math.round(panelAdj.value) === idx(wsOn(pri)),
+        `bar dots = monitor ${sec} (${barAdj.value}), panel dots = primary (${panelAdj.value}) (${state()})`);
+
+    const vscroll = async (m, dir) => {
+        await pointerTo(m);
+        vptr.notify_discrete_scroll(GLib.get_monotonic_time(), dir, Clutter.ScrollSource.WHEEL);
+        await sleep(600);
+    };
+
+    // overview
+    Main.overview.show();
+    await waitFor(() => Main.overview.visible && !Main.overview.animationInProgress, 'overview shown');
+    await sleep(300);
+    const display = Main.overview._overview._controls._workspacesDisplay;
+    const secView = display._workspacesViews[sec];
+    check(Math.round(secView.scrollAdjustment.value) === idx(wsOn(sec)) &&
+          Math.round(display._scrollAdjustment.value) === idx(wsOn(pri)),
+        `overview: monitor ${sec} view at its ws ${secView.scrollAdjustment.value}, primary at ${display._scrollAdjustment.value} (${state()})`);
+
+    const priBefore = wsOn(pri);
+    await vscroll(sec, Clutter.ScrollDirection.UP);
+    check(wsOn(pri) === priBefore && idx(wsOn(sec)) === manager.n_workspaces - 2,
+        `overview: wheel on monitor ${sec} switched only it (${state()})`);
+    check(Math.round(secView.scrollAdjustment.value) === idx(wsOn(sec)) &&
+          Math.round(display._scrollAdjustment.value) === idx(wsOn(pri)),
+        'overview views followed their own monitors');
+
+    await pointerTo(sec);
+    await press(Clutter.KEY_Super_L, Clutter.KEY_Page_Down);
+    await sleep(600);
+    check(wsOn(pri) === priBefore && idx(wsOn(sec)) === manager.n_workspaces - 1,
+        `overview: Super+PgDn with pointer on monitor ${sec} switched only it (${state()})`);
+
+    const beforeHide = state();
+    Main.overview.hide();
+    await waitFor(() => !Main.overview.visible && !Main.overview.animationInProgress, 'overview hidden');
+    await sleep(500);
+    check(state() === beforeHide, `leaving the overview switched nothing (${beforeHide} -> ${state()})`);
+
+    // scroll on the secondary bar switches that monitor
+    const barY = secGeo.y + Math.floor(bar.height / 2);
+    await waitFor(() => {
+        vptr.notify_absolute_motion(GLib.get_monotonic_time(), secGeo.x + secGeo.width / 2, barY);
+        return global.display.get_current_monitor() === sec;
+    }, 'pointer over the bar', 5000);
+    vptr.notify_discrete_scroll(GLib.get_monotonic_time(), Clutter.ScrollDirection.UP, Clutter.ScrollSource.WHEEL);
+    await sleep(600);
+    check(wsOn(pri) === priBefore && idx(wsOn(sec)) === manager.n_workspaces - 2,
+        `wheel over the bar switched monitor ${sec} only (${state()})`);
+    check(Math.round(barAdj.value) === idx(wsOn(sec)), `bar dots followed (${barAdj.value})`);
+
     a.kill();
     c.kill();
     print('PMW_NESTED_CHECK_PASS');

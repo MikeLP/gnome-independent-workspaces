@@ -1,3 +1,217 @@
+diff --git a/js/ui/main.js b/js/ui/main.js
+index 87e17f3fa..ef7c79e5b 100644
+--- a/js/ui/main.js
++++ b/js/ui/main.js
+@@ -1,6 +1,7 @@
+ import Gio from 'gi://Gio';
+ import GioUnix from 'gi://GioUnix';
+ import GLib from 'gi://GLib';
++import Clutter from 'gi://Clutter';
+ import GObject from 'gi://GObject';
+ import Meta from 'gi://Meta';
+ import Shell from 'gi://Shell';
+@@ -58,6 +59,7 @@ const GNOMESHELL_STARTED_MESSAGE_ID = 'f3ea493c22934e26811cd62abe8e203a';
+ export let componentManager = null;
+ export let extensionManager = null;
+ export let panel = null;
++export let secondaryMonitorBars = null;
+ export let overview = null;
+ export let runDialog = null;
+ export let lookingGlass = null;
+@@ -280,6 +282,10 @@ async function _initializeUI() {
+     layoutManager.init();
+     overview.init();
+ 
++    // Per-monitor workspaces: a workspace indicator bar on every non-primary monitor.
++    if (Meta.prefs_get_per_monitor_workspaces?.())
++        secondaryMonitorBars = new Panel.SecondaryMonitorBars();
++
+     new PointerA11yTimeout.PointerA11yTimeout();
+ 
+     global.connect('locate-pointer', () => {
+@@ -543,6 +549,74 @@ function _loadWorkspacesAdjustment() {
+  * @returns {St.Adjustment} - an adjustment representing the
+  * current workspaces layout
+  */
++/**
++ * Per-monitor workspaces: index of the workspace shown on @monitorIndex.
++ * Without per-monitor workspaces (or for an unknown monitor) this is the
++ * global active workspace, i.e. the old behaviour.
++ *
++ * @param {number} monitorIndex
++ * @returns {number}
++ */
++export function getActiveWorkspaceIndexForMonitor(monitorIndex) {
++    const {workspaceManager} = global;
++    if (Meta.prefs_get_per_monitor_workspaces?.() && monitorIndex >= 0) {
++        const ws = workspaceManager.get_active_workspace_for_monitor_index(monitorIndex);
++        if (ws && ws.index() >= 0)
++            return ws.index();
++    }
++    return workspaceManager.get_active_workspace_index();
++}
++
++/**
++ * Per-monitor workspaces: like createWorkspacesAdjustment(), but its value
++ * follows the workspace shown on one monitor instead of the global one.
++ * While `adjustment.pmwHeld` is true (a gesture drives it) it is not synced.
++ *
++ * @param {Clutter.Actor} actor - owner; signal handlers die with it
++ * @param {number} monitorIndex
++ * @returns {St.Adjustment}
++ */
++export function createMonitorWorkspacesAdjustment(actor, monitorIndex) {
++    const {workspaceManager} = global;
++    const current = () => getActiveWorkspaceIndexForMonitor(monitorIndex);
++    const adjustment = new St.Adjustment({
++        actor,
++        value: current(),
++        lower: 0,
++        page_increment: 1,
++        page_size: 1,
++        step_increment: 0,
++        upper: workspaceManager.n_workspaces,
++    });
++    adjustment.pmwHeld = false;
++
++    const sync = animate => {
++        if (adjustment.pmwHeld)
++            return;
++        const value = current();
++        adjustment.remove_transition('value');
++        if (animate) {
++            adjustment.ease(value, {
++                duration: 250,
++                mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
++            });
++        } else {
++            adjustment.value = value;
++        }
++    };
++
++    workspaceManager.connectObject(
++        'notify::n-workspaces', () => {
++            adjustment.upper = workspaceManager.n_workspaces;
++            sync(false);
++        },
++        'workspaces-reordered', () => sync(false),
++        'monitor-workspace-changed', () => sync(true),
++        actor);
++
++    return adjustment;
++}
++
+ export function createWorkspacesAdjustment(actor) {
+     const adjustment = new St.Adjustment({actor});
+ 
+diff --git a/js/ui/panel.js b/js/ui/panel.js
+index 7e98d910b..40175d160 100644
+--- a/js/ui/panel.js
++++ b/js/ui/panel.js
+@@ -137,10 +137,12 @@ const WorkspaceDot = GObject.registerClass({
+ 
+ const WorkspaceIndicators = GObject.registerClass(
+ class WorkspaceIndicators extends St.BoxLayout {
+-    constructor() {
++    // @adjustment: per-monitor workspaces pass a monitor's own adjustment;
++    // the default follows the global (primary) workspace as before.
++    constructor(adjustment = null) {
+         super();
+ 
+-        this._workspacesAdjustment = Main.createWorkspacesAdjustment(this);
++        this._workspacesAdjustment = adjustment ?? Main.createWorkspacesAdjustment(this);
+         this._workspacesAdjustment.connectObject(
+             'notify::value', () => this._updateExpansion(),
+             'notify::upper', () => this._recalculateDots(),
+@@ -195,6 +197,88 @@ class WorkspaceIndicators extends St.BoxLayout {
+     }
+ });
+ 
++/*
++ * Per-monitor workspaces: a panel-styled bar on a non-primary monitor that
++ * shows that monitor's workspaces, like the dots in the primary top bar.
++ * It reserves its height (struts) so maximized windows sit below it, as on
++ * the primary monitor; hidden while a window there is fullscreen.
++ * Click: overview. Scroll: switch this monitor's workspace.
++ */
++export const SecondaryMonitorBar = GObject.registerClass(
++class SecondaryMonitorBar extends St.Widget {
++    constructor(monitor) {
++        super({
++            name: 'panel', // same look as the top bar (#panel styles)
++            style_class: 'pmw-secondary-panel',
++            reactive: true,
++            layout_manager: new Clutter.BinLayout(),
++        });
++
++        this._monitorIndex = monitor.index;
++        this._indicators = new WorkspaceIndicators(
++            Main.createMonitorWorkspacesAdjustment(this, monitor.index));
++
++        this._button = new St.Button({
++            name: 'panelActivities',
++            style_class: 'panel-button',
++            x_align: Clutter.ActorAlign.CENTER,
++            y_align: Clutter.ActorAlign.FILL,
++            can_focus: false,
++            child: this._indicators,
++        });
++        this._button.connect('clicked', () => Main.overview.toggle());
++        this.add_child(this._button);
++
++        // The pointer is over this bar, so the scroll acts on this monitor.
++        this.connect('scroll-event', (_actor, event) => Main.wm.handleWorkspaceScroll(event));
++
++        Main.overview.connectObject(
++            'showing', () => this.add_style_pseudo_class('overview'),
++            'hiding', () => this.remove_style_pseudo_class('overview'),
++            this);
++
++        this.set_position(monitor.x, monitor.y);
++        this.width = monitor.width;
++    }
++
++    get monitorIndex() {
++        return this._monitorIndex;
++    }
++
++    get indicators() {
++        return this._indicators;
++    }
++});
++
++export class SecondaryMonitorBars {
++    constructor() {
++        this._bars = [];
++        Main.layoutManager.connect('monitors-changed', () => this._rebuild());
++        this._rebuild();
++    }
++
++    _rebuild() {
++        for (const bar of this._bars)
++            bar.destroy();
++        this._bars = [];
++
++        for (const monitor of Main.layoutManager.monitors) {
++            if (monitor.index === Main.layoutManager.primaryIndex)
++                continue;
++            const bar = new SecondaryMonitorBar(monitor);
++            Main.layoutManager.addChrome(bar, {
++                affectsStruts: true,
++                trackFullscreen: true,
++            });
++            this._bars.push(bar);
++        }
++    }
++
++    get bars() {
++        return this._bars;
++    }
++}
++
+ class ActivitiesButton extends PanelMenu.Button {
+     static {
+         GObject.registerClass(this);
 diff --git a/js/ui/windowManager.js b/js/ui/windowManager.js
 index 0ce009cd4..ea41ab72c 100644
 --- a/js/ui/windowManager.js
@@ -228,11 +442,63 @@ index fcfda8a57..2d3500cc8 100644
                          newWs.activate(endTime);
                      this._finishWorkspaceSwitch(switchData);
                  };
+diff --git a/js/ui/workspaceThumbnail.js b/js/ui/workspaceThumbnail.js
+index 19ad9217e..712b2d13d 100644
+--- a/js/ui/workspaceThumbnail.js
++++ b/js/ui/workspaceThumbnail.js
+@@ -715,8 +715,7 @@ export const ThumbnailsBox = GObject.registerClass({
+ 
+     _updateIndicator() {
+         const {value} = this._scrollAdjustment;
+-        const {workspaceManager} = global;
+-        const activeIndex = workspaceManager.get_active_workspace_index();
++        const activeIndex = Main.getActiveWorkspaceIndexForMonitor(this._monitorIndex);
+ 
+         this._animatingIndicator = value !== activeIndex;
+ 
+@@ -950,6 +949,7 @@ export const ThumbnailsBox = GObject.registerClass({
+         workspaceManager.connectObject(
+             'notify::n-workspaces', this._workspacesChanged.bind(this),
+             'active-workspace-changed', () => this._updateIndicator(),
++            'monitor-workspace-changed', () => this._updateIndicator(),
+             'workspaces-reordered', () => {
+                 this._thumbnails.sort((a, b) => {
+                     return a.metaWorkspace.index() - b.metaWorkspace.index();
 diff --git a/js/ui/workspacesView.js b/js/ui/workspacesView.js
-index 5fcfbb7b3..28fe183ff 100644
+index 5fcfbb7b3..fc29ffc54 100644
 --- a/js/ui/workspacesView.js
 +++ b/js/ui/workspacesView.js
-@@ -511,8 +511,11 @@ class WorkspacesView extends WorkspacesViewBase {
+@@ -389,8 +389,7 @@ class WorkspacesView extends WorkspacesViewBase {
+     }
+ 
+     getActiveWorkspace() {
+-        const workspaceManager = global.workspace_manager;
+-        const active = workspaceManager.get_active_workspace_index();
++        const active = Main.getActiveWorkspaceIndexForMonitor(this._monitorIndex);
+         return this._workspaces[active];
+     }
+ 
+@@ -405,8 +404,7 @@ class WorkspacesView extends WorkspacesViewBase {
+     }
+ 
+     _scrollToActive() {
+-        const {workspaceManager} = global;
+-        const active = workspaceManager.get_active_workspace_index();
++        const active = Main.getActiveWorkspaceIndexForMonitor(this._monitorIndex);
+ 
+         this._animating = true;
+         this._updateVisibility();
+@@ -423,8 +421,7 @@ class WorkspacesView extends WorkspacesViewBase {
+     }
+ 
+     _updateVisibility() {
+-        const workspaceManager = global.workspace_manager;
+-        const active = workspaceManager.get_active_workspace_index();
++        const active = Main.getActiveWorkspaceIndexForMonitor(this._monitorIndex);
+ 
+         const fitMode = this._fitModeAdjustment.value;
+         const singleFitMode = fitMode === FitMode.SINGLE;
+@@ -511,11 +508,13 @@ class WorkspacesView extends WorkspacesViewBase {
              return;
  
          const adj = this._scrollAdjustment;
@@ -243,9 +509,57 @@ index 5fcfbb7b3..28fe183ff 100644
 +            adj.get_transition('value') === null && !this._gestureActive &&
 +            (!Meta.prefs_get_per_monitor_workspaces?.() || Main.overview.visible);
  
-         const workspaceManager = global.workspace_manager;
-         const active = workspaceManager.get_active_workspace_index();
-@@ -739,7 +742,7 @@ class SecondaryMonitorDisplay extends St.Widget {
+-        const workspaceManager = global.workspace_manager;
+-        const active = workspaceManager.get_active_workspace_index();
++        const active = Main.getActiveWorkspaceIndexForMonitor(this._monitorIndex);
+         let current = Math.round(adj.value);
+ 
+         if (allowSwitch && active !== current) {
+@@ -529,7 +528,13 @@ class WorkspacesView extends WorkspacesViewBase {
+             }
+ 
+             const metaWorkspace = this._workspaces[current].metaWorkspace;
+-            metaWorkspace.activate(global.get_current_time());
++            if (Meta.prefs_get_per_monitor_workspaces?.()) {
++                // This view's monitor, not whichever one holds the pointer.
++                global.workspace_manager.activate_workspace_for_monitor_index(
++                    metaWorkspace, this._monitorIndex, global.get_current_time());
++            } else {
++                metaWorkspace.activate(global.get_current_time());
++            }
+         }
+ 
+         this._updateWorkspacesState();
+@@ -592,7 +597,6 @@ class SecondaryMonitorDisplay extends St.Widget {
+     _init(monitorIndex, controls, scrollAdjustment, fitModeAdjustment, overviewAdjustment) {
+         this._monitorIndex = monitorIndex;
+         this._controls = controls;
+-        this._scrollAdjustment = scrollAdjustment;
+         this._fitModeAdjustment = fitModeAdjustment;
+         this._overviewAdjustment = overviewAdjustment;
+ 
+@@ -607,6 +611,12 @@ class SecondaryMonitorDisplay extends St.Widget {
+ 
+         this.connect('destroy', () => this._onDestroy());
+ 
++        // Per-monitor workspaces: this monitor scrolls through its own
++        // workspaces, not the primary's.
++        this._scrollAdjustment = Meta.prefs_get_per_monitor_workspaces?.()
++            ? Main.createMonitorWorkspacesAdjustment(this, monitorIndex)
++            : scrollAdjustment;
++
+         this._thumbnails = new ThumbnailsBox(
+             this._scrollAdjustment, monitorIndex);
+         this.add_child(this._thumbnails);
+@@ -735,11 +745,15 @@ class SecondaryMonitorDisplay extends St.Widget {
+         this._updateThumbnailVisibility();
+     }
+ 
++    get scrollAdjustment() {
++        return this._scrollAdjustment;
++    }
++
+     _updateWorkspacesView() {
          if (this._workspacesView)
              this._workspacesView.destroy();
  
@@ -254,7 +568,7 @@ index 5fcfbb7b3..28fe183ff 100644
              this._workspacesView = new ExtraWorkspaceView(
                  this._monitorIndex,
                  this._overviewAdjustment);
-@@ -757,7 +760,7 @@ class SecondaryMonitorDisplay extends St.Widget {
+@@ -757,7 +771,7 @@ class SecondaryMonitorDisplay extends St.Widget {
      _updateThumbnailVisibility() {
          const visible =
              this._thumbnails.should_show &&
@@ -263,7 +577,7 @@ index 5fcfbb7b3..28fe183ff 100644
  
          if (this._thumbnails.visible === visible)
              return;
-@@ -928,6 +931,14 @@ export class WorkspacesDisplay extends St.Widget {
+@@ -928,6 +942,14 @@ export class WorkspacesDisplay extends St.Widget {
          if (this._gestureActive)
              return;
  
@@ -278,7 +592,107 @@ index 5fcfbb7b3..28fe183ff 100644
          this._scrollAdjustment.ease(to, {
              mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
              duration: WORKSPACE_SWITCH_TIME,
-@@ -1175,7 +1186,7 @@ export class WorkspacesDisplay extends St.Widget {
+@@ -957,20 +979,35 @@ export class WorkspacesDisplay extends St.Widget {
+         }
+     }
+ 
++    // Per-monitor workspaces: the scroll adjustment of the monitor a gesture
++    // starts on (primary: the shared one; others: their own).
++    _scrollAdjustmentForMonitor(monitor) {
++        if (!Meta.prefs_get_per_monitor_workspaces?.() || monitor === this._primaryIndex)
++            return this._scrollAdjustment;
++        return this._workspacesViews[monitor]?.scrollAdjustment ?? this._scrollAdjustment;
++    }
++
+     _switchWorkspaceBegin(tracker, monitor) {
+         if (this._workspacesOnlyOnPrimary && monitor !== this._primaryIndex)
+             return;
+ 
+         const workspaceManager = global.workspace_manager;
+-        const adjustment = this._scrollAdjustment;
++        const perMonitor = Meta.prefs_get_per_monitor_workspaces?.();
++        if (this._gestureAdjustment)
++            this._gestureAdjustment.pmwHeld = false;
++        this._gestureMonitor = perMonitor ? monitor : -1;
++        const adjustment = this._gestureAdjustment = this._scrollAdjustmentForMonitor(monitor);
++        adjustment.pmwHeld = true;
+         if (this._gestureActive)
+             adjustment.remove_transition('value');
+ 
+         const distance = global.workspace_manager.layout_rows === -1
+             ? this.height : this.width;
+ 
+-        for (let i = 0; i < this._workspacesViews.length; i++)
+-            this._workspacesViews[i].startTouchGesture();
++        for (let i = 0; i < this._workspacesViews.length; i++) {
++            if (this._gestureMonitor < 0 || i === this._gestureMonitor)
++                this._workspacesViews[i].startTouchGesture();
++        }
+ 
+         const progress = adjustment.value / adjustment.page_size;
+         const points = Array.from(
+@@ -982,29 +1019,44 @@ export class WorkspacesDisplay extends St.Widget {
+     }
+ 
+     _switchWorkspaceUpdate(tracker, progress) {
+-        const adjustment = this._scrollAdjustment;
++        const adjustment = this._gestureAdjustment ?? this._scrollAdjustment;
+         adjustment.value = progress * adjustment.page_size;
+     }
+ 
+     _switchWorkspaceEnd(tracker, duration, endProgress) {
+         const workspaceManager = global.workspace_manager;
+         const newWs = workspaceManager.get_workspace_by_index(endProgress);
++        const adjustment = this._gestureAdjustment ?? this._scrollAdjustment;
++        const monitor = this._gestureMonitor ?? -1;
+ 
+-        this._scrollAdjustment.ease(endProgress, {
++        adjustment.ease(endProgress, {
+             mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+             duration,
+             onComplete: () => {
+-                if (!newWs.active)
++                if (monitor >= 0) {
++                    // Per-monitor workspaces: switch the monitor the gesture was on.
++                    if (workspaceManager.get_active_workspace_for_monitor_index(monitor) !== newWs) {
++                        workspaceManager.activate_workspace_for_monitor_index(
++                            newWs, monitor, global.get_current_time());
++                    }
++                } else if (!newWs.active) {
+                     newWs.activate(global.get_current_time());
++                }
++                adjustment.pmwHeld = false;
+                 this._endTouchGesture();
+             },
+         });
+     }
+ 
+     _endTouchGesture() {
+-        for (let i = 0; i < this._workspacesViews.length; i++)
+-            this._workspacesViews[i].endTouchGesture();
++        const monitor = this._gestureMonitor ?? -1;
++        for (let i = 0; i < this._workspacesViews.length; i++) {
++            if (monitor < 0 || i === monitor)
++                this._workspacesViews[i].endTouchGesture();
++        }
+         this._gestureActive = false;
++        this._gestureAdjustment = null;
++        this._gestureMonitor = -1;
+     }
+ 
+     vfunc_navigate_focus(from, direction) {
+@@ -1134,8 +1186,8 @@ export class WorkspacesDisplay extends St.Widget {
+         if (!this.reactive)
+             return Clutter.EVENT_PROPAGATE;
+ 
+-        const {workspaceManager} = global;
+-        const ws = workspaceManager.get_active_workspace().get_neighbor(which);
++        // Per-monitor workspaces: from the workspace of the pointer's monitor.
++        const ws = Main.wm._perMonitorActiveWorkspace().get_neighbor(which);
+         if (ws)
+             Main.wm.actionMoveWorkspace(ws);
+ 
+@@ -1175,7 +1227,7 @@ export class WorkspacesDisplay extends St.Widget {
      }
  
      get _workspacesOnlyOnPrimary() {

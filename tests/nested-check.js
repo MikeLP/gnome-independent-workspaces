@@ -308,6 +308,25 @@ export async function run() {
         `wheel over the bar switched monitor ${sec} only (${state()})`);
     check(Math.round(barAdj.value) === idx(wsOn(sec)), `bar dots followed (${barAdj.value})`);
 
+    // 11. The Super+PgUp/PgDn popup (dots at the bottom) appears only on the
+    //     monitor that switched.
+    const popupMonitors = () => {
+        const popup = Main.wm._workspaceSwitcherPopup;
+        if (!popup)
+            return null;
+        return popup.get_children().map(ch => ch.get_constraints()[0]?.index);
+    };
+    await popupGone();
+    await pointerTo(sec);
+    await press(Clutter.KEY_Super_L, Clutter.KEY_Page_Down);
+    check(JSON.stringify(popupMonitors()) === JSON.stringify([sec]),
+        `switch on monitor ${sec}: popup only there ${JSON.stringify(popupMonitors())}`);
+    await pointerTo(pri);
+    await press(Clutter.KEY_Super_L, Clutter.KEY_Page_Down);
+    check(JSON.stringify(popupMonitors()) === JSON.stringify([pri]),
+        `then on monitor ${pri} right away: popup moved there ${JSON.stringify(popupMonitors())}`);
+    await popupGone();
+
     a.kill();
     c.kill();
     print('PMW_NESTED_CHECK_PASS');

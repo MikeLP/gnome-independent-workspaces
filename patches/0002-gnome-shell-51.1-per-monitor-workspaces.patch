@@ -213,7 +213,7 @@ index 7e98d910b..40175d160 100644
      static {
          GObject.registerClass(this);
 diff --git a/js/ui/windowManager.js b/js/ui/windowManager.js
-index 0ce009cd4..ea41ab72c 100644
+index 0ce009cd4..f145e5f53 100644
 --- a/js/ui/windowManager.js
 +++ b/js/ui/windowManager.js
 @@ -198,6 +198,10 @@ class WorkspaceTracker {
@@ -299,7 +299,27 @@ index 0ce009cd4..ea41ab72c 100644
                  if (vertical)
                      direction = Meta.MotionDirection.UP;
                  else if (rtl)
-@@ -1880,11 +1899,25 @@ export class WindowManager {
+@@ -1867,9 +1886,18 @@ export class WindowManager {
+             this.actionMoveWindow(window, newWs);
+ 
+         if (!Main.overview.visible) {
++            // Per-monitor workspaces: the popup goes only to the monitor that
++            // switched (pointer's for switching, the window's for moving).
++            const popupMonitor = Meta.prefs_get_per_monitor_workspaces?.()
++                ? (action === 'move' ? window.get_monitor() : global.display.get_current_monitor())
++                : -1;
++            if (this._workspaceSwitcherPopup &&
++                this._workspaceSwitcherPopup.monitorIndex !== popupMonitor)
++                this._workspaceSwitcherPopup.destroy(); // its destroy handler clears the field
++
+             if (this._workspaceSwitcherPopup == null) {
+                 this.blockWorkspaceUpdates();
+-                this._workspaceSwitcherPopup = new WorkspaceSwitcherPopup.WorkspaceSwitcherPopup();
++                this._workspaceSwitcherPopup = new WorkspaceSwitcherPopup.WorkspaceSwitcherPopup(popupMonitor);
+                 this._workspaceSwitcherPopup.connect('destroy', () => {
+                     this.unblockWorkspaceUpdates();
+                     this._workspaceSwitcherPopup = null;
+@@ -1880,11 +1908,25 @@ export class WindowManager {
          }
      }
  
@@ -326,7 +346,7 @@ index 0ce009cd4..ea41ab72c 100644
              workspace.activate(global.get_current_time());
      }
  
-@@ -1892,7 +1925,7 @@ export class WindowManager {
+@@ -1892,7 +1934,7 @@ export class WindowManager {
          if (!Main.sessionMode.hasWorkspaces)
              return;
  
@@ -335,7 +355,7 @@ index 0ce009cd4..ea41ab72c 100644
              // This won't have any effect for "always sticky" windows
              // (like desktop windows or docks)
  
-@@ -1918,7 +1951,7 @@ export class WindowManager {
+@@ -1918,7 +1960,7 @@ export class WindowManager {
          const workspaceManager = global.workspace_manager;
          const vertical = workspaceManager.layout_rows === -1;
          const rtl = Clutter.get_default_text_direction() === Clutter.TextDirection.RTL;
@@ -442,6 +462,47 @@ index fcfda8a57..2d3500cc8 100644
                          newWs.activate(endTime);
                      this._finishWorkspaceSwitch(switchData);
                  };
+diff --git a/js/ui/workspaceSwitcherPopup.js b/js/ui/workspaceSwitcherPopup.js
+index 2fa6b73e0..d02f7cf27 100644
+--- a/js/ui/workspaceSwitcherPopup.js
++++ b/js/ui/workspaceSwitcherPopup.js
+@@ -48,16 +48,23 @@ class MonitorWorkspaceSwitcherPopup extends Clutter.Actor {
+ 
+ export const WorkspaceSwitcherPopup = GObject.registerClass(
+ class WorkspaceSwitcherPopup extends Clutter.Actor {
+-    constructor() {
++    // @monitorIndex: with per-monitor workspaces, the one monitor that
++    // switched; -1 keeps the old behaviour (primary only, or every monitor).
++    constructor(monitorIndex = -1) {
+         super();
+ 
+         this._timeoutId = 0;
++        this._monitorIndex = monitorIndex;
+ 
+         Main.uiGroup.add_child(this);
+ 
+         this.hide();
+ 
+-        if (Meta.prefs_get_workspaces_only_on_primary()) {
++        if (Meta.prefs_get_per_monitor_workspaces?.() && monitorIndex >= 0) {
++            // The other monitors did not switch: no popup there.
++            const constraint = new Layout.MonitorConstraint({index: monitorIndex});
++            this.add_child(new MonitorWorkspaceSwitcherPopup(constraint));
++        } else if (Meta.prefs_get_workspaces_only_on_primary()) {
+             const constraint = new Layout.MonitorConstraint({primary: true});
+             this.add_child(new MonitorWorkspaceSwitcherPopup(constraint));
+         } else {
+@@ -75,6 +82,10 @@ class WorkspaceSwitcherPopup extends Clutter.Actor {
+         this.connect('destroy', this._onDestroy.bind(this));
+     }
+ 
++    get monitorIndex() {
++        return this._monitorIndex;
++    }
++
+     vfunc_map() {
+         global.compositor.disable_unredirect();
+         super.vfunc_map();
 diff --git a/js/ui/workspaceThumbnail.js b/js/ui/workspaceThumbnail.js
 index 19ad9217e..712b2d13d 100644
 --- a/js/ui/workspaceThumbnail.js

@@ -3,9 +3,11 @@
 // It never touches the real session: own D-Bus bus, own dconf database.
 // Dynamic workspaces are on (GNOME default), as in the real session.
 import GLib from 'gi://GLib';
+import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import Meta from 'gi://Meta';
 import St from 'gi://St';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 const PREFIX = GLib.getenv('PMW_PREFIX');
 const HERE = GLib.path_get_dirname(GLib.filename_from_uri(import.meta.url)[0]);
@@ -100,8 +102,13 @@ export async function run() {
     // 4. Keyboard-style switch (Workspace.activate) acts on the monitor under the pointer.
     const seat = global.stage.context.get_backend().get_default_seat();
     const g1 = global.display.get_monitor_geometry(1);
-    seat.warp_pointer(g1.x + g1.width / 2, g1.y + g1.height / 2);
-    await sleep(200);
+    // A virtual pointer produces real motion events; a bare warp is not always
+    // registered as the current monitor in headless mode.
+    const vptr = seat.create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE);
+    await waitFor(() => {
+        vptr.notify_absolute_motion(GLib.get_monotonic_time(), g1.x + g1.width / 2, g1.y + g1.height / 2);
+        return global.display.get_current_monitor() === 1;
+    }, 'mutter sees the pointer on monitor 1', 5000);
     ws0.activate(now());
     await sleep(400);
     check(wsOn(1) === ws0 && wsOn(0) === ws0, `Workspace.activate with pointer on m1 switched only m1 (${state()})`);
@@ -131,6 +138,53 @@ export async function run() {
     check([0, 1].every(m => idx(wsOn(m)) >= 0 && idx(wsOn(m)) < manager.n_workspaces),
         `every monitor on a live workspace (${state()})`);
 
+    // 7. Activating a window (Alt+Tab, dock, notification -> Main.activateWindow)
+    //    switches only the monitor that holds it.
+    const focused = w => global.display.focus_window === w;
+    await activate(ws0, 0);
+    await activate(ws0, 1);
+    check(a.get_workspace() === t1 && !shown(a), `A sits on t1 (hidden), both monitors on ws0 (${state()})`);
+    Main.activateWindow(a, global.display.get_current_time_roundtrip()); // real event time, as from Alt+Tab or a click
+    await sleep(500);
+    check(wsOn(0) === t1 && wsOn(1) === ws0, `activateWindow(A): only m0 switched to A's workspace (${state()})`);
+    check(shown(a) && focused(a), 'A visible and focused');
+
+    // Secondary monitor, the trickier path: C is on ws0, which IS the global
+    // (primary) active workspace after the next step, but m1 shows something else.
+    Gio.Subprocess.new(['gjs', '-m', `${HERE}/client.js`, 'pmw-C'], Gio.SubprocessFlags.NONE);
+    const c = await waitFor(() => windowByTitle('pmw-C'), 'window C');
+    c.move_to_monitor(1);
+    await waitFor(() => c.get_monitor() === 1, 'C on monitor 1');
+    await sleep(300);
+    check(c.get_workspace() === wsOn(1) && shown(c), `C moved to m1 adopted m1's workspace and is visible (${state()})`);
+    await activate(ws0, 0);
+    const tc = trailing();
+    await activate(tc, 1);
+    check(c.get_workspace() === ws0 && !shown(c) && wsOn(0) === ws0 && wsOn(1) === tc,
+        `C on ws0 hidden: m0 shows ws0 (global), m1 shows another (${state()})`);
+    Main.activateWindow(c, global.display.get_current_time_roundtrip()); // real event time, as from Alt+Tab or a click
+    await sleep(500);
+    check(wsOn(1) === ws0 && wsOn(0) === ws0, `activateWindow(C): m1 switched back to C's workspace (${state()})`);
+    check(shown(c) && focused(c), 'C visible and focused');
+
+    // 8. Carrying a window to a monitor that shows another workspace: it follows.
+    Main.activateWindow(a, global.display.get_current_time_roundtrip()); // real event time, as from Alt+Tab or a click // m0 -> t1 again, A visible on m0
+    await sleep(500);
+    check(wsOn(0) === t1 && shown(a), `A visible on m0 at t1 (${state()})`);
+    a.move_to_monitor(1);
+    await waitFor(() => a.get_monitor() === 1, 'A on monitor 1');
+    await sleep(300);
+    check(a.get_workspace() === wsOn(1) && shown(a), `A carried to m1 took m1's workspace and stayed visible (${state()})`);
+    check(wsOn(0) === t1, 'm0 did not move');
+
+    // ...but an explicit target workspace (overview drop) wins over that rule.
+    Main.moveWindowToMonitorAndWorkspace(a, 0, ws0.index());
+    await waitFor(() => a.get_monitor() === 0, 'A back on monitor 0');
+    await sleep(400);
+    check(a.get_workspace() === ws0, `explicit move to (m0, ws0) kept ws0 (${state()})`);
+    check(!shown(a) && wsOn(0) === t1, 'A hidden: m0 still shows t1');
+
     a.kill();
+    c.kill();
     print('PMW_NESTED_CHECK_PASS');
 }

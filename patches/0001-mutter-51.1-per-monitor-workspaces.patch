@@ -669,7 +669,7 @@ index fe38b341c..afd3c29fc 100644
  meta_prefs_get_draggable_border_width (void)
  {
 diff --git a/src/core/window.c b/src/core/window.c
-index c8bf540f3..c30177430 100644
+index c8bf540f3..f28310887 100644
 --- a/src/core/window.c
 +++ b/src/core/window.c
 @@ -88,6 +88,8 @@
@@ -762,7 +762,53 @@ index c8bf540f3..c30177430 100644
  }
  
  void
-@@ -5332,7 +5351,6 @@ should_be_on_all_workspaces (MetaWindow *window)
+@@ -3957,7 +3976,6 @@ meta_window_activate_full (MetaWindow     *window,
+                            MetaClientType  source_indication,
+                            MetaWorkspace  *workspace)
+ {
+-  MetaWorkspaceManager *workspace_manager = window->display->workspace_manager;
+   gboolean allow_workspace_switch;
+ 
+   if (window->unmanaging)
+@@ -3991,9 +4009,10 @@ meta_window_activate_full (MetaWindow     *window,
+   /* disable show desktop mode unless we're a desktop component */
+   maybe_leave_show_desktop_mode (window);
+ 
+-  /* Get window on current or given workspace */
++  /* Get window on current or given workspace. With per-monitor workspaces
++   * "current" is what the window's own monitor shows, not the primary's. */
+   if (workspace == NULL)
+-    workspace = workspace_manager->active_workspace;
++    workspace = meta_window_get_active_workspace (window);
+ 
+   /* For non-transient windows, we just set up a pulsing indicator,
+      rather than move windows or workspaces.
+@@ -4299,6 +4318,24 @@ meta_window_update_monitor (MetaWindow                   *window,
+           workspace_manager->active_workspace != window->workspace)
+         meta_window_change_workspace (window, workspace_manager->active_workspace);
+ 
++      /* With per-monitor workspaces a window lives on whatever workspace its
++       * monitor shows: carried (or evacuated on unplug) to a monitor showing
++       * another workspace, it must not vanish. Dropping it on a specific
++       * workspace (overview) changes the workspace after the monitor change,
++       * see moveWindowToMonitorAndWorkspace() in gnome-shell, so that wins. */
++      if (meta_prefs_get_per_monitor_workspaces () &&
++          window->monitor &&
++          window->workspace &&
++          !window->on_all_workspaces)
++        {
++          MetaWorkspace *monitor_workspace =
++            meta_workspace_manager_get_active_workspace_for_monitor (workspace_manager,
++                                                                     window->monitor);
++
++          if (monitor_workspace && monitor_workspace != window->workspace)
++            meta_window_change_workspace (window, monitor_workspace);
++        }
++
+       meta_window_main_monitor_changed (window, old);
+ 
+       /* If we're changing monitors, we need to update the has_maximize_func flag,
+@@ -5332,7 +5369,6 @@ should_be_on_all_workspaces (MetaWindow *window)
  void
  meta_window_on_all_workspaces_changed (MetaWindow *window)
  {
@@ -770,7 +816,7 @@ index c8bf540f3..c30177430 100644
    gboolean on_all_workspaces = should_be_on_all_workspaces (window);
    gboolean became_sticky_for_monitor;
  
-@@ -5353,7 +5371,7 @@ meta_window_on_all_workspaces_changed (MetaWindow *window)
+@@ -5353,7 +5389,7 @@ meta_window_on_all_workspaces_changed (MetaWindow *window)
      {
        /* We're coming out of the sticky state. Put the window on
         * the currently active workspace. */
@@ -779,7 +825,7 @@ index c8bf540f3..c30177430 100644
      }
  
    set_workspace_state (window, on_all_workspaces, workspace);
-@@ -5361,7 +5379,7 @@ meta_window_on_all_workspaces_changed (MetaWindow *window)
+@@ -5361,7 +5397,7 @@ meta_window_on_all_workspaces_changed (MetaWindow *window)
    if (became_sticky_for_monitor)
      {
        meta_window_make_most_recent (window,
@@ -802,7 +848,7 @@ index 854c7ece4..e2a3b40d8 100644
  
  META_EXPORT_TEST
 diff --git a/src/core/workspace.c b/src/core/workspace.c
-index 9a97c3f22..208a11c60 100644
+index 9a97c3f22..1f6b16f0b 100644
 --- a/src/core/workspace.c
 +++ b/src/core/workspace.c
 @@ -40,14 +40,16 @@
@@ -834,7 +880,34 @@ index 9a97c3f22..208a11c60 100644
        break;
      default:
        G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
-@@ -714,11 +718,60 @@ meta_workspace_activate_with_focus (MetaWorkspace *workspace,
+@@ -573,6 +577,26 @@ meta_workspace_activate_with_focus (MetaWorkspace *workspace,
+               "Activating workspace %d",
+               meta_workspace_index (workspace));
+ 
++  if (focus_this && meta_prefs_get_per_monitor_workspaces ())
++    {
++      MetaLogicalMonitor *monitor =
++        meta_window_get_main_logical_monitor (focus_this);
++
++      if (monitor)
++        {
++          /* Per-monitor workspaces: activating a window (Alt+Tab, dock,
++           * notification) brings its workspace up only on the monitor that
++           * holds the window; the other monitors stay where they are. */
++          meta_workspace_manager_activate_workspace_for_monitor (workspace->manager,
++                                                                 workspace,
++                                                                 monitor,
++                                                                 timestamp);
++          if (meta_window_located_on_workspace (focus_this, workspace))
++            meta_window_activate (focus_this, timestamp);
++          return;
++        }
++    }
++
+   if (workspace->manager->active_workspace == workspace)
+     {
+       if (focus_this)
+@@ -714,11 +738,60 @@ meta_workspace_activate_with_focus (MetaWorkspace *workspace,
                                                new_space, direction);
  }
  

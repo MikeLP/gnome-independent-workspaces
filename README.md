@@ -32,8 +32,13 @@ The patched session must match the system's GNOME version. Otherwise use the nor
     cd src/mutter && git fetch origin tag 51.y && git rebase --onto 51.y 51.1 rk-51.1   # same for src/gnome-shell
     ./build.sh clean && tests/run-nested-check.sh
 
-## Stage 1 limits (not done yet)
-- The overview and the panel workspace indicator still show a single, global view.
-- Activating a window on another workspace via Alt+Tab, the dock or a notification may switch
-  the wrong monitor.
-- A window dragged to another monitor does not adopt that monitor's workspace.
+## Status
+Done (covered by `tests/run-nested-check.sh`):
+- each monitor switches its workspace independently: keys and gestures act on the monitor under the pointer;
+- dynamic workspaces keep any workspace that some monitor is showing;
+- activating a window (Alt+Tab, dock, notification) switches only that window's monitor;
+- a window carried to another monitor adopts the workspace that monitor shows; an explicit
+  overview drop on a workspace still wins.
+
+Not done yet:
+- the overview and the panel workspace indicator still show a single, global view.

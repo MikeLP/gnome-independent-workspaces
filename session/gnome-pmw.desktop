@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=GNOME (independent workspaces)
+Comment=GNOME with separate workspaces on every monitor (patched mutter from ~/.local/opt/pmw)
+Exec=gnome-session --session gnome-pmw
+TryExec=/usr/bin/gnome-session
+Type=Application
+DesktopNames=GNOME
+X-GDM-SessionRegisters=true

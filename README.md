@@ -1,0 +1,39 @@
+# Independent workspaces per monitor (GNOME 51, Fedora 45)
+
+A separate login session, **GNOME (independent workspaces)**, runs a patched mutter +
+gnome-shell. Each monitor switches its workspace on its own, like macOS Spaces. The
+stock **GNOME** session is untouched: pick it at the login screen whenever you want stability.
+
+## Layout
+- `src/mutter`, `src/gnome-shell`: upstream git, branch `rk-51.1`, commits on top of tag `51.1`.
+  The base is [Rob-Keys/per-monitor-workspaces](https://github.com/Rob-Keys/per-monitor-workspaces)
+  (GNOME 46), which builds on mutter MR !4855. Copies are in `patches/`.
+- `build.sh`: builds both in a rootless podman container (`localhost/pmw-build:f45`) into
+  `~/.local/opt/pmw/usr`. Needs no root.
+- `tests/run-nested-check.sh`: headless shell with 2 virtual monitors and real windows, checking
+  independent switching, visibility and dynamic workspaces. Isolated (own D-Bus, own dconf).
+- `session/`: launcher, user systemd/gnome-session files, and the login-screen entry.
+
+## How it is switched on
+Only by `MUTTER_PER_MONITOR_WORKSPACES=1`, which `session/pmw-gnome-shell` sets. Nothing is
+written to dconf, which both sessions share. In this mode mutter forces
+`workspaces-only-on-primary` off. The shell runs as its own unit `org.gnome.Shell.PMW.service`
+without the stock "disable extensions on crash" hook, which would hit both sessions.
+
+## Install / uninstall
+    ./build.sh && tests/run-nested-check.sh
+    session/install-user-session.sh
+    sudo install -m 644 session/gnome-pmw.desktop /usr/share/wayland-sessions/gnome-pmw.desktop
+    # uninstall: session/install-user-session.sh uninstall; sudo rm /usr/share/wayland-sessions/gnome-pmw.desktop
+
+## After a GNOME update (mutter/gnome-shell 51.x → 51.y)
+The patched session must match the system's GNOME version. Otherwise use the normal session until rebuilt.
+
+    cd src/mutter && git fetch origin tag 51.y && git rebase --onto 51.y 51.1 rk-51.1   # same for src/gnome-shell
+    ./build.sh clean && tests/run-nested-check.sh
+
+## Stage 1 limits (not done yet)
+- The overview and the panel workspace indicator still show a single, global view.
+- Activating a window on another workspace via Alt+Tab, the dock or a notification may switch
+  the wrong monitor.
+- A window dragged to another monitor does not adopt that monitor's workspace.

@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# GNOME Shell with independent per-monitor workspaces.
+# Started only by org.gnome.Shell@pmw.service, which only the "gnome-pmw" login session pulls in.
+# The stock GNOME session keeps using /usr/bin/gnome-shell.
+PREFIX="${PMW_PREFIX:-$HOME/.local/opt/pmw/usr}"
+
+if [ ! -x "$PREFIX/bin/gnome-shell" ]; then
+    echo "pmw: $PREFIX/bin/gnome-shell is missing; run build.sh, or log in to the normal GNOME session" >&2
+    exit 1
+fi
+
+# The only switch: read by the patched mutter (src/core/prefs.c). Nothing goes to dconf,
+# so the normal session is unaffected. Library paths are baked in as RUNPATH, so no
+# LD_LIBRARY_PATH leaks into apps launched from the shell.
+export MUTTER_PER_MONITOR_WORKSPACES=1
+exec "$PREFIX/bin/gnome-shell" "$@"

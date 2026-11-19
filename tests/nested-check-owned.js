@@ -1,0 +1,175 @@
+// Per-monitor workspace OWNERSHIP (the default mode): every monitor has its own
+// list of workspaces, like macOS Spaces. Runs in a disposable headless shell
+// with two virtual monitors (see run-nested-check.sh). Dynamic workspaces on.
+import Clutter from 'gi://Clutter';
+import GLib from 'gi://GLib';
+import Gio from 'gi://Gio';
+import Meta from 'gi://Meta';
+import St from 'gi://St';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as WorkspaceOwners from 'resource:///org/gnome/shell/ui/workspaceOwners.js';
+
+const PREFIX = GLib.getenv('PMW_PREFIX');
+const HERE = GLib.path_get_dirname(GLib.filename_from_uri(import.meta.url)[0]);
+
+function check(condition, message) {
+    if (!condition)
+        throw new Error(`FAIL: ${message}`);
+    print(`ok    ${message}`);
+}
+
+const sleep = ms => new Promise(r => GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
+    r();
+    return GLib.SOURCE_REMOVE;
+}));
+
+async function waitFor(fn, what, ms = 10000) {
+    for (let t = 0; t < ms; t += 100) {
+        const v = fn();
+        if (v)
+            return v;
+        await sleep(100);
+    }
+    throw new Error(`FAIL: timed out waiting for ${what}`);
+}
+
+const windowByTitle = title => global.display.list_all_windows().find(w => w.get_title() === title);
+const shown = w => w.get_compositor_private()?.visible === true;
+
+export async function run() {
+    St.Settings.get().inhibit_animations();
+    const manager = global.workspace_manager;
+    const owners = WorkspaceOwners.get();
+    const pri = Main.layoutManager.primaryIndex;
+    const sec = 1 - pri;
+    const wsOn = m => manager.get_active_workspace_for_monitor_index(m);
+    const list = m => owners.listFor(m);
+    const local = m => list(m).indexOf(wsOn(m));
+    const state = () => `pri ${local(pri)}/${list(pri).length} sec ${local(sec)}/${list(sec).length} n=${manager.n_workspaces}`;
+    const settle = () => sleep(500);
+
+    const seat = global.stage.context.get_backend().get_default_seat();
+    const vptr = seat.create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE);
+    const vkbd = seat.create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
+    const pointerTo = async m => {
+        const g = global.display.get_monitor_geometry(m);
+        await waitFor(() => {
+            vptr.notify_absolute_motion(GLib.get_monotonic_time(), g.x + g.width / 2, g.y + g.height / 2);
+            return global.display.get_current_monitor() === m;
+        }, `pointer on monitor ${m}`, 5000);
+    };
+    const press = async (...keys) => {
+        const t = GLib.get_monotonic_time();
+        for (const k of keys)
+            vkbd.notify_keyval(t, k, Clutter.KeyState.PRESSED);
+        for (const k of [...keys].reverse())
+            vkbd.notify_keyval(t + 2000, k, Clutter.KeyState.RELEASED);
+        await sleep(250);
+    };
+    const popupGone = () => sleep(1500);
+
+    // 1. Mode and startup invariants
+    check(Meta.prefs_get_per_monitor_workspaces() && WorkspaceOwners.enabled(), 'per-monitor mode with ownership');
+    await settle();
+    check(owners.ownerOf(wsOn(pri)) === pri && owners.ownerOf(wsOn(sec)) === sec,
+        `startup: each monitor shows a workspace it owns (${state()})`);
+    check(list(pri).every(ws => !list(sec).includes(ws)), 'the two lists are disjoint');
+
+    // 2. Windows create workspaces only for their own monitor
+    for (const title of ['own-A', 'own-B'])
+        Gio.Subprocess.new(['gjs', '-m', `${HERE}/client.js`, title], Gio.SubprocessFlags.NONE);
+    const a = await waitFor(() => windowByTitle('own-A'), 'window A');
+    const b = await waitFor(() => windowByTitle('own-B'), 'window B');
+    a.move_to_monitor(pri);
+    b.move_to_monitor(sec);
+    await waitFor(() => a.get_monitor() === pri && b.get_monitor() === sec, 'windows on their monitors');
+    await settle();
+    check(owners.ownerOf(a.get_workspace()) === pri && owners.ownerOf(b.get_workspace()) === sec,
+        `A sits on a primary-owned workspace, B on a secondary-owned one (${state()})`);
+    check(list(pri).length === 2 && list(sec).length === 2,
+        `each monitor: its workspace + its own empty trailing one (${state()})`);
+    const n0 = manager.n_workspaces;
+
+    // 3. Keys walk only the monitor's own list; no endless workspaces
+    await pointerTo(sec);
+    for (let i = 0; i < 5; i++)
+        await press(Clutter.KEY_Super_L, Clutter.KEY_Page_Down);
+    await popupGone();
+    check(local(sec) === list(sec).length - 1 && manager.n_workspaces === n0,
+        `5x Super+PgDn on sec: stops at its own last, count unchanged (${state()})`);
+    check(!shown(b) && shown(a) && local(pri) === 0, 'B hidden, A untouched on primary');
+    await press(Clutter.KEY_Super_L, Clutter.KEY_Page_Up);
+    await popupGone();
+    check(wsOn(sec) === b.get_workspace() && shown(b), `Super+PgUp on sec: back to B (${state()})`);
+
+    // 4. Indicators count the monitor's own workspaces
+    const bar = Main.secondaryMonitorBars.bars[0];
+    const barAdj = bar.indicators._workspacesAdjustment;
+    const panelAdj = Main.panel.statusArea.activities.get_children().find(c => c._workspacesAdjustment)._workspacesAdjustment;
+    await settle();
+    check(barAdj.upper === list(sec).length && Math.round(barAdj.value) === local(sec),
+        `secondary bar: ${barAdj.upper} dots, active ${barAdj.value} (${state()})`);
+    check(panelAdj.upper === list(pri).length && Math.round(panelAdj.value) === local(pri),
+        `top bar: ${panelAdj.upper} dots, active ${panelAdj.value} (${state()})`);
+
+    // 5. The switcher popup shows the monitor's own dots
+    await press(Clutter.KEY_Super_L, Clutter.KEY_Page_Down);
+    const popup = Main.wm._workspaceSwitcherPopup;
+    const dots = popup?.get_children()[0]?._list?.get_n_children();
+    check(dots === list(sec).length, `popup on sec shows ${dots} dots = its own list (${list(sec).length})`);
+    await popupGone();
+
+    // 6. Moving a window right on sec gives sec a new workspace, not the primary
+    await press(Clutter.KEY_Super_L, Clutter.KEY_Page_Up);
+    await popupGone();
+    Main.activateWindow(b, global.display.get_current_time_roundtrip());
+    await sleep(300);
+    const priCount = list(pri).length;
+    await press(Clutter.KEY_Super_L, Clutter.KEY_Shift_L, Clutter.KEY_Page_Down);
+    await popupGone();
+    check(owners.ownerOf(b.get_workspace()) === sec && wsOn(sec) === b.get_workspace() && shown(b),
+        `Super+Shift+PgDn: B moved within sec and sec followed (${state()})`);
+    // B's old workspace emptied and was dropped, a fresh empty one trails it
+    // (stock dynamic-workspace behaviour, applied to sec's own list only).
+    check(list(pri).length === priCount && list(sec).length === 2 && local(sec) === 0,
+        `sec reshuffled only its own list (B first, empty trailing), primary still ${priCount} (${state()})`);
+
+    // 7. Super+Home / Super+End: first / last of the monitor's own list
+    await press(Clutter.KEY_Super_L, Clutter.KEY_Home);
+    await popupGone();
+    check(local(sec) === 0, `Super+Home on sec: its first workspace (${state()})`);
+    await press(Clutter.KEY_Super_L, Clutter.KEY_End);
+    await popupGone();
+    check(local(sec) === list(sec).length - 1, `Super+End on sec: its last workspace (${state()})`);
+
+    // 8. A window carried to the other monitor joins that monitor's list
+    await press(Clutter.KEY_Super_L, Clutter.KEY_Home);
+    await popupGone();
+    a.move_to_monitor(sec);
+    await waitFor(() => a.get_monitor() === sec, 'A on sec');
+    await settle();
+    check(owners.ownerOf(a.get_workspace()) === sec && wsOn(sec) === a.get_workspace() && shown(a),
+        `A carried to sec: on sec's current workspace, visible (${state()})`);
+    check(owners.ownerOf(wsOn(pri)) === pri, 'primary still shows its own workspace');
+
+    // 9. Self-healing: force sec onto a primary-owned workspace that the
+    //    primary is showing; the next check gives sec its own back.
+    manager.activate_workspace_for_monitor_index(wsOn(pri), sec, global.get_current_time());
+    owners.reconcile();
+    await settle();
+    check(owners.ownerOf(wsOn(sec)) === sec && owners.ownerOf(wsOn(pri)) === pri,
+        `invariant restored after a cross-monitor activation (${state()})`);
+
+    // 10. Nothing lost: every window is on a workspace owned by its monitor
+    const bad = global.get_window_actors().map(x => x.meta_window)
+        .filter(w => !w.on_all_workspaces && w.get_workspace() && owners.ownerOf(w.get_workspace()) !== w.get_monitor());
+    check(bad.length === 0, `every window on a workspace owned by its monitor (${bad.map(w => w.get_title())})`);
+
+    a.kill();
+    b.kill();
+    await settle();
+    check(list(pri).length >= 1 && list(sec).length >= 1 &&
+          owners.ownerOf(wsOn(pri)) === pri && owners.ownerOf(wsOn(sec)) === sec,
+        `after closing everything each monitor still has its own workspace (${state()})`);
+    print('PMW_NESTED_CHECK_PASS');
+}

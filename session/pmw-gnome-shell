@@ -13,4 +13,12 @@ fi
 # so the normal session is unaffected. Library paths are baked in as RUNPATH, so no
 # LD_LIBRARY_PATH leaks into apps launched from the shell.
 export MUTTER_PER_MONITOR_WORKSPACES=1
+
+# The patched shell should match the system GNOME; warn in the journal after a dnf update.
+built=$("$PREFIX/bin/gnome-shell" --version 2>/dev/null | awk '{print $NF}')
+system=$(rpm -q --qf '%{VERSION}' gnome-shell 2>/dev/null)
+if [ -n "$built" ] && [ -n "$system" ] && [ "$built" != "$system" ]; then
+    echo "pmw: patched gnome-shell $built but system gnome-shell is $system; rebuild (see README)" >&2
+fi
+
 exec "$PREFIX/bin/gnome-shell" "$@"

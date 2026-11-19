@@ -1,0 +1,100 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
+Date: Wed, 18 Nov 2026 17:14:55 -0700
+Subject: [PATCH 5/6] Per-monitor: window activation and monitor moves respect
+ each monitor's workspace
+
+- activate_with_focus(): with a window, switch only the monitor holding it
+  (Alt+Tab, dock, notifications).
+- activate_full(): "current workspace" is the one the window's monitor shows.
+- update_monitor(): a window carried to (or evacuated onto) a monitor that
+  shows another workspace adopts that workspace instead of vanishing; an
+  explicit target workspace set after the move (overview drop) still wins.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/core/window.c    | 24 +++++++++++++++++++++---
+ src/core/workspace.c | 20 ++++++++++++++++++++
+ 2 files changed, 41 insertions(+), 3 deletions(-)
+
+diff --git a/src/core/window.c b/src/core/window.c
+index c30177430..f28310887 100644
+--- a/src/core/window.c
++++ b/src/core/window.c
+@@ -3976,7 +3976,6 @@ meta_window_activate_full (MetaWindow     *window,
+                            MetaClientType  source_indication,
+                            MetaWorkspace  *workspace)
+ {
+-  MetaWorkspaceManager *workspace_manager = window->display->workspace_manager;
+   gboolean allow_workspace_switch;
+ 
+   if (window->unmanaging)
+@@ -4010,9 +4009,10 @@ meta_window_activate_full (MetaWindow     *window,
+   /* disable show desktop mode unless we're a desktop component */
+   maybe_leave_show_desktop_mode (window);
+ 
+-  /* Get window on current or given workspace */
++  /* Get window on current or given workspace. With per-monitor workspaces
++   * "current" is what the window's own monitor shows, not the primary's. */
+   if (workspace == NULL)
+-    workspace = workspace_manager->active_workspace;
++    workspace = meta_window_get_active_workspace (window);
+ 
+   /* For non-transient windows, we just set up a pulsing indicator,
+      rather than move windows or workspaces.
+@@ -4318,6 +4318,24 @@ meta_window_update_monitor (MetaWindow                   *window,
+           workspace_manager->active_workspace != window->workspace)
+         meta_window_change_workspace (window, workspace_manager->active_workspace);
+ 
++      /* With per-monitor workspaces a window lives on whatever workspace its
++       * monitor shows: carried (or evacuated on unplug) to a monitor showing
++       * another workspace, it must not vanish. Dropping it on a specific
++       * workspace (overview) changes the workspace after the monitor change,
++       * see moveWindowToMonitorAndWorkspace() in gnome-shell, so that wins. */
++      if (meta_prefs_get_per_monitor_workspaces () &&
++          window->monitor &&
++          window->workspace &&
++          !window->on_all_workspaces)
++        {
++          MetaWorkspace *monitor_workspace =
++            meta_workspace_manager_get_active_workspace_for_monitor (workspace_manager,
++                                                                     window->monitor);
++
++          if (monitor_workspace && monitor_workspace != window->workspace)
++            meta_window_change_workspace (window, monitor_workspace);
++        }
++
+       meta_window_main_monitor_changed (window, old);
+ 
+       /* If we're changing monitors, we need to update the has_maximize_func flag,
+diff --git a/src/core/workspace.c b/src/core/workspace.c
+index 208a11c60..1f6b16f0b 100644
+--- a/src/core/workspace.c
++++ b/src/core/workspace.c
+@@ -577,6 +577,26 @@ meta_workspace_activate_with_focus (MetaWorkspace *workspace,
+               "Activating workspace %d",
+               meta_workspace_index (workspace));
+ 
++  if (focus_this && meta_prefs_get_per_monitor_workspaces ())
++    {
++      MetaLogicalMonitor *monitor =
++        meta_window_get_main_logical_monitor (focus_this);
++
++      if (monitor)
++        {
++          /* Per-monitor workspaces: activating a window (Alt+Tab, dock,
++           * notification) brings its workspace up only on the monitor that
++           * holds the window; the other monitors stay where they are. */
++          meta_workspace_manager_activate_workspace_for_monitor (workspace->manager,
++                                                                 workspace,
++                                                                 monitor,
++                                                                 timestamp);
++          if (meta_window_located_on_workspace (focus_this, workspace))
++            meta_window_activate (focus_this, timestamp);
++          return;
++        }
++    }
++
+   if (workspace->manager->active_workspace == workspace)
+     {
+       if (focus_this)

@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
+Date: Wed, 18 Nov 2026 17:14:55 -0700
+Subject: [PATCH 2/6] prefs: per-monitor workspaces imply
+ workspaces-only-on-primary=false
+
+Both sessions share dconf; forcing this in code keeps the per-monitor
+session correct even if the user's normal session sets only-on-primary.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/core/prefs.c | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/src/core/prefs.c b/src/core/prefs.c
+index 146ae5fc5..9690586a3 100644
+--- a/src/core/prefs.c
++++ b/src/core/prefs.c
+@@ -2184,6 +2184,12 @@ meta_prefs_get_force_fullscreen (void)
+ gboolean
+ meta_prefs_get_workspaces_only_on_primary (void)
+ {
++  /* Per-monitor workspaces give every monitor its own workspace; making
++   * windows on secondary monitors sticky would defeat that, so the two
++   * modes are mutually exclusive and per-monitor wins. */
++  if (per_monitor_workspaces)
++    return FALSE;
++
+   return workspaces_only_on_primary;
+ }
+ 

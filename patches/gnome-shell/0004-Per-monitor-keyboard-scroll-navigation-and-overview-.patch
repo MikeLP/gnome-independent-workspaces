@@ -1,0 +1,132 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
+Date: Wed, 18 Nov 2026 17:14:55 -0700
+Subject: [PATCH 4/6] Per-monitor: keyboard/scroll navigation and overview
+ don't cross monitors
+
+- windowManager: switch/move/scroll navigate from the acted-on monitor's
+  workspace (pointer for switching, window for moving); 'active' means
+  shown on that monitor, not on any monitor.
+- workspacesView: the hidden overview no longer follows other monitors'
+  switch-workspace and never activates a workspace while hidden; that
+  dragged the pointer's monitor along with the second monitor.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ js/ui/windowManager.js  | 27 +++++++++++++++++++++------
+ js/ui/workspacesView.js | 13 ++++++++++++-
+ 2 files changed, 33 insertions(+), 7 deletions(-)
+
+diff --git a/js/ui/windowManager.js b/js/ui/windowManager.js
+index ca92398f5..ea41ab72c 100644
+--- a/js/ui/windowManager.js
++++ b/js/ui/windowManager.js
+@@ -1807,6 +1807,7 @@ export class WindowManager {
+             return;
+ 
+         let [action,,, target] = binding.get_name().split('-');
++        const currentWs = this._perMonitorActiveWorkspace(action === 'move' ? window : null);
+         let newWs;
+         let direction;
+         const vertical = workspaceManager.layout_rows === -1;
+@@ -1839,7 +1840,7 @@ export class WindowManager {
+                 prependTarget = 'right';
+             else
+                 prependTarget = 'left';
+-            if (workspaceManager.get_active_workspace_index() === 0 &&
++            if (currentWs.index() === 0 &&
+                 action === 'move' && target === prependTarget &&
+                 this._isWorkspacePrepended === false) {
+                 this.insertWorkspace(0);
+@@ -1847,12 +1848,12 @@ export class WindowManager {
+             }
+ 
+             direction = Meta.MotionDirection[target.toUpperCase()];
+-            newWs = workspaceManager.get_active_workspace().get_neighbor(direction);
++            newWs = currentWs.get_neighbor(direction);
+         } else if ((target > 0) && (target <= workspaceManager.n_workspaces)) {
+             target--;
+             newWs = workspaceManager.get_workspace_by_index(target);
+ 
+-            if (workspaceManager.get_active_workspace_index() > target) {
++            if (currentWs.index() > target) {
+                 if (vertical)
+                     direction = Meta.MotionDirection.UP;
+                 else if (rtl)
+@@ -1898,11 +1899,25 @@ export class WindowManager {
+         }
+     }
+ 
++    // With per-monitor workspaces "the current workspace" depends on the
++    // monitor an action applies to: the pointer's for switching and scrolling,
++    // the window's for moving a window. Without them it is the global one.
++    _perMonitorActiveWorkspace(window = null) {
++        const workspaceManager = global.workspace_manager;
++        if (!Meta.prefs_get_per_monitor_workspaces?.())
++            return workspaceManager.get_active_workspace();
++        const monitor = window ? window.get_monitor() : global.display.get_current_monitor();
++        return workspaceManager.get_active_workspace_for_monitor_index(monitor) ??
++            workspaceManager.get_active_workspace();
++    }
++
+     actionMoveWorkspace(workspace) {
+         if (!Main.sessionMode.hasWorkspaces)
+             return;
+ 
+-        if (!workspace.active)
++        // workspace.active means "shown on any monitor" with per-monitor
++        // workspaces; what matters is the monitor being switched.
++        if (this._perMonitorActiveWorkspace() !== workspace)
+             workspace.activate(global.get_current_time());
+     }
+ 
+@@ -1910,7 +1925,7 @@ export class WindowManager {
+         if (!Main.sessionMode.hasWorkspaces)
+             return;
+ 
+-        if (!workspace.active) {
++        if (this._perMonitorActiveWorkspace(window) !== workspace) {
+             // This won't have any effect for "always sticky" windows
+             // (like desktop windows or docks)
+ 
+@@ -1936,7 +1951,7 @@ export class WindowManager {
+         const workspaceManager = global.workspace_manager;
+         const vertical = workspaceManager.layout_rows === -1;
+         const rtl = Clutter.get_default_text_direction() === Clutter.TextDirection.RTL;
+-        const activeWs = workspaceManager.get_active_workspace();
++        const activeWs = this._perMonitorActiveWorkspace();
+         let ws;
+         switch (direction) {
+         case Clutter.ScrollDirection.UP:
+diff --git a/js/ui/workspacesView.js b/js/ui/workspacesView.js
+index a6c0f86a4..28fe183ff 100644
+--- a/js/ui/workspacesView.js
++++ b/js/ui/workspacesView.js
+@@ -511,8 +511,11 @@ class WorkspacesView extends WorkspacesViewBase {
+             return;
+ 
+         const adj = this._scrollAdjustment;
++        // Per-monitor workspaces: only a scroll the user does in the overview
++        // may switch workspaces; never as a side effect while it is hidden.
+         const allowSwitch =
+-            adj.get_transition('value') === null && !this._gestureActive;
++            adj.get_transition('value') === null && !this._gestureActive &&
++            (!Meta.prefs_get_per_monitor_workspaces?.() || Main.overview.visible);
+ 
+         const workspaceManager = global.workspace_manager;
+         const active = workspaceManager.get_active_workspace_index();
+@@ -928,6 +931,14 @@ export class WorkspacesDisplay extends St.Widget {
+         if (this._gestureActive)
+             return;
+ 
++        // With per-monitor workspaces 'switch-workspace' also fires for
++        // switches on other monitors. The overview's shared scroll position
++        // follows the global (primary) workspace; following another monitor's
++        // switch would make _onScrollAdjustmentChanged() activate that
++        // workspace on whatever monitor holds the pointer.
++        if (Meta.prefs_get_per_monitor_workspaces?.())
++            to = global.workspace_manager.get_active_workspace_index();
++
+         this._scrollAdjustment.ease(to, {
+             mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+             duration: WORKSPACE_SWITCH_TIME,

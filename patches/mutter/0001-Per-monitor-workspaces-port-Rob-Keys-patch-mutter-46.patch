@@ -1,5 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
+Date: Wed, 18 Nov 2026 17:14:55 -0700
+Subject: [PATCH 1/6] Per-monitor workspaces: port Rob-Keys patch (mutter 46.2)
+ to 51.1
+
+Base: github.com/Rob-Keys/per-monitor-workspaces 0001 (itself built on
+mutter MR !4855). Resolved 4 conflicts; renamed header to
+meta-logical-monitor-private.h; adapted the 51-only became_sticky_for_monitor path.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ data/org.gnome.mutter.gschema.xml.in      |  10 +
+ meson.build                               |   1 +
+ src/core/meta-workspace-manager-private.h |  19 +
+ src/core/meta-workspace-manager.c         | 435 +++++++++++++++++++++-
+ src/core/prefs.c                          |  18 +
+ src/core/window.c                         |  46 ++-
+ src/core/workspace-private.h              |   2 +
+ src/core/workspace.c                      |  59 ++-
+ src/meson.build                           |   1 +
+ src/meta/meta-workspace-manager.h         |  13 +
+ src/meta/prefs.h                          |   5 +
+ 11 files changed, 590 insertions(+), 19 deletions(-)
+
 diff --git a/data/org.gnome.mutter.gschema.xml.in b/data/org.gnome.mutter.gschema.xml.in
-index 92c97b12e337b394fc81eeea451ec132f12dcbc1..8d6b60ece8e9416be6b1b1927e2d3f5315ef2e89 100644
+index 40f6c2ef0..cc1d1b4c9 100644
 --- a/data/org.gnome.mutter.gschema.xml.in
 +++ b/data/org.gnome.mutter.gschema.xml.in
 @@ -62,6 +62,16 @@
@@ -20,26 +45,26 @@ index 92c97b12e337b394fc81eeea451ec132f12dcbc1..8d6b60ece8e9416be6b1b1927e2d3f53
        <default>false</default>
        <summary>Delay focus changes until the pointer stops moving</summary>
 diff --git a/meson.build b/meson.build
-index 2adfe3351b88218434407af576326425b467c22c..2233b7a167f96f78d0155832fc721560abca8ae1 100644
+index cecc3c7bc..7d4c803f9 100644
 --- a/meson.build
 +++ b/meson.build
-@@ -165,6 +165,7 @@ if have_x11_client
+@@ -166,6 +166,7 @@ if have_xwayland
+   x11_xcb_dep = dependency('x11-xcb')
    xrandr_dep = dependency('xrandr', version: xrandr_req)
-   xcb_randr_dep = dependency('xcb-randr')
    xcb_res_dep = dependency('xcb-res')
 +  xcb_util_dep = dependency('xcb-util')
    xinerama_dep = dependency('xinerama')
    xau_dep = dependency('xau')
  endif
 diff --git a/src/core/meta-workspace-manager-private.h b/src/core/meta-workspace-manager-private.h
-index 0ecc6159bf80f0079eddddfde4e6836d4315fad8..97941e6db42a54c3c5b66c40530a7c589ffb7450 100644
+index 0ecc6159b..e4d3ba448 100644
 --- a/src/core/meta-workspace-manager-private.h
 +++ b/src/core/meta-workspace-manager-private.h
 @@ -24,6 +24,7 @@
  
  #include <glib.h>
  
-+#include "backends/meta-logical-monitor.h"
++#include "backends/meta-logical-monitor-private.h"
  #include "core/display-private.h"
  #include "meta/common.h"
  #include "meta/types.h"
@@ -76,7 +101,7 @@ index 0ecc6159bf80f0079eddddfde4e6836d4315fad8..97941e6db42a54c3c5b66c40530a7c58
  
  struct MetaWorkspaceLayout
 diff --git a/src/core/meta-workspace-manager.c b/src/core/meta-workspace-manager.c
-index 614fa96f344577b73e835c1e544afa848cffc07d..9970beeab425b54277b75d44b15d625a937b9c0b 100644
+index e013d254f..7015f09cc 100644
 --- a/src/core/meta-workspace-manager.c
 +++ b/src/core/meta-workspace-manager.c
 @@ -28,8 +28,13 @@
@@ -111,7 +136,7 @@ index 614fa96f344577b73e835c1e544afa848cffc07d..9970beeab425b54277b75d44b15d625a
  static void meta_workspace_manager_init_workspaces (MetaWorkspaceManager *workspace_manager);
  
  static void
-@@ -93,9 +102,21 @@ static void
+@@ -93,13 +102,25 @@ static void
  meta_workspace_manager_finalize (GObject *object)
  {
    MetaWorkspaceManager *workspace_manager = META_WORKSPACE_MANAGER (object);
@@ -127,13 +152,17 @@ index 614fa96f344577b73e835c1e544afa848cffc07d..9970beeab425b54277b75d44b15d625a
 +  monitor_manager = meta_backend_get_monitor_manager (backend);
 +  g_signal_handlers_disconnect_by_data (monitor_manager, workspace_manager);
 +
+   workspace_manager->active_workspace = NULL;
+   while (workspace_manager->workspaces)
+     meta_workspace_remove (workspace_manager->workspaces->data);
+ 
 +  g_clear_pointer (&workspace_manager->monitor_active_workspaces,
 +                   g_hash_table_destroy);
 +
    G_OBJECT_CLASS (meta_workspace_manager_parent_class)->finalize (object);
  }
  
-@@ -165,6 +186,17 @@ meta_workspace_manager_class_init (MetaWorkspaceManagerClass *klass)
+@@ -169,6 +190,17 @@ meta_workspace_manager_class_init (MetaWorkspaceManagerClass *klass)
                    0, NULL, NULL, NULL,
                    G_TYPE_NONE, 0);
  
@@ -151,7 +180,7 @@ index 614fa96f344577b73e835c1e544afa848cffc07d..9970beeab425b54277b75d44b15d625a
    g_object_class_install_property (object_class,
                                     PROP_LAYOUT_COLUMNS,
                                     g_param_spec_int ("layout-columns", NULL, NULL,
-@@ -206,17 +238,30 @@ MetaWorkspaceManager *
+@@ -210,17 +242,30 @@ MetaWorkspaceManager *
  meta_workspace_manager_new (MetaDisplay *display)
  {
    MetaWorkspaceManager *workspace_manager;
@@ -182,7 +211,7 @@ index 614fa96f344577b73e835c1e544afa848cffc07d..9970beeab425b54277b75d44b15d625a
    /* This is the default layout extracted from default
     * variable values in update_num_workspaces ()
     * This can be overridden using _NET_DESKTOP_LAYOUT in
-@@ -233,12 +278,75 @@ meta_workspace_manager_new (MetaDisplay *display)
+@@ -237,12 +282,75 @@ meta_workspace_manager_new (MetaDisplay *display)
    meta_workspace_new (workspace_manager);
  
    meta_workspace_manager_init_workspaces (workspace_manager);
@@ -258,7 +287,7 @@ index 614fa96f344577b73e835c1e544afa848cffc07d..9970beeab425b54277b75d44b15d625a
  void
  meta_workspace_manager_init_workspaces (MetaWorkspaceManager *workspace_manager)
  {
-@@ -317,7 +425,45 @@ meta_workspace_manager_remove_workspace (MetaWorkspaceManager *workspace_manager
+@@ -321,7 +429,45 @@ meta_workspace_manager_remove_workspace (MetaWorkspaceManager *workspace_manager
    meta_workspace_relocate_windows (workspace, neighbour);
  
    if (workspace == workspace_manager->active_workspace)
@@ -305,7 +334,7 @@ index 614fa96f344577b73e835c1e544afa848cffc07d..9970beeab425b54277b75d44b15d625a
  
    /* To emit the signal after removing the workspace */
    index = meta_workspace_index (workspace);
-@@ -438,15 +584,30 @@ meta_workspace_manager_update_num_workspaces (MetaWorkspaceManager *workspace_ma
+@@ -442,15 +588,30 @@ meta_workspace_manager_update_num_workspaces (MetaWorkspaceManager *workspace_ma
    for (l = extras; l; l = l->next)
      {
        MetaWorkspace *w = l->data;
@@ -337,7 +366,7 @@ index 614fa96f344577b73e835c1e544afa848cffc07d..9970beeab425b54277b75d44b15d625a
  
    /* Should now be safe to free the workspaces */
    for (l = extras; l; l = l->next)
-@@ -1063,3 +1224,273 @@ meta_workspace_manager_get_layout_rows (MetaWorkspaceManager *workspace_manager)
+@@ -1070,3 +1231,273 @@ meta_workspace_manager_get_layout_rows (MetaWorkspaceManager *workspace_manager)
  
    return workspace_manager->rows_of_workspaces;
  }
@@ -612,10 +641,10 @@ index 614fa96f344577b73e835c1e544afa848cffc07d..9970beeab425b54277b75d44b15d625a
 +  return FALSE;
 +}
 diff --git a/src/core/prefs.c b/src/core/prefs.c
-index dbbe72b2958af2c840c09d56cd30d21b61edbb1d..5b92c8f4a86820dcd1889bcfff61b1ca392717c2 100644
+index fe38b341c..146ae5fc5 100644
 --- a/src/core/prefs.c
 +++ b/src/core/prefs.c
-@@ -59,6 +59,7 @@
+@@ -60,6 +60,7 @@
  
  #define KEY_OVERLAY_KEY "overlay-key"
  #define KEY_WORKSPACES_ONLY_ON_PRIMARY "workspaces-only-on-primary"
@@ -623,7 +652,7 @@ index dbbe72b2958af2c840c09d56cd30d21b61edbb1d..5b92c8f4a86820dcd1889bcfff61b1ca
  #define KEY_LOCATE_POINTER "locate-pointer"
  
  /* These are the different schemas we are keeping
-@@ -120,6 +121,7 @@ static MetaButtonLayout button_layout;
+@@ -121,6 +122,7 @@ static MetaButtonLayout button_layout;
  static char **workspace_names = NULL;
  
  static gboolean workspaces_only_on_primary = FALSE;
@@ -631,7 +660,7 @@ index dbbe72b2958af2c840c09d56cd30d21b61edbb1d..5b92c8f4a86820dcd1889bcfff61b1ca
  
  static char *iso_next_group_option = NULL;
  
-@@ -375,6 +377,13 @@ static MetaBoolPreference preferences_bool[] =
+@@ -376,6 +378,13 @@ static MetaBoolPreference preferences_bool[] =
        },
        &workspaces_only_on_primary,
      },
@@ -645,7 +674,7 @@ index dbbe72b2958af2c840c09d56cd30d21b61edbb1d..5b92c8f4a86820dcd1889bcfff61b1ca
      {
        { "auto-maximize",
          SCHEMA_MUTTER,
-@@ -1671,6 +1680,9 @@ meta_preference_to_string (MetaPreference pref)
+@@ -1694,6 +1703,9 @@ meta_preference_to_string (MetaPreference pref)
      case META_PREF_WORKSPACES_ONLY_ON_PRIMARY:
        return "WORKSPACES_ONLY_ON_PRIMARY";
  
@@ -655,7 +684,7 @@ index dbbe72b2958af2c840c09d56cd30d21b61edbb1d..5b92c8f4a86820dcd1889bcfff61b1ca
      case META_PREF_DRAGGABLE_BORDER_WIDTH:
        return "DRAGGABLE_BORDER_WIDTH";
  
-@@ -2155,6 +2167,12 @@ meta_prefs_get_workspaces_only_on_primary (void)
+@@ -2175,6 +2187,12 @@ meta_prefs_get_workspaces_only_on_primary (void)
    return workspaces_only_on_primary;
  }
  
@@ -669,19 +698,19 @@ index dbbe72b2958af2c840c09d56cd30d21b61edbb1d..5b92c8f4a86820dcd1889bcfff61b1ca
  meta_prefs_get_draggable_border_width (void)
  {
 diff --git a/src/core/window.c b/src/core/window.c
-index d0126b1b2be20ab5732c188a4eb82b6b0e5e6691..ac81cb40c9c46eb8b6eb966da4a6877a348b9a36 100644
+index c8bf540f3..c30177430 100644
 --- a/src/core/window.c
 +++ b/src/core/window.c
-@@ -83,6 +83,8 @@
- #include "meta/meta-enum-types.h"
- #include "meta/prefs.h"
+@@ -88,6 +88,8 @@
+ #include "wayland/meta-wayland-surface-private.h"
+ #include "wayland/meta-window-wayland.h"
  
 +static MetaWorkspace *meta_window_get_active_workspace (MetaWindow *window);
 +
- #ifdef HAVE_X11_CLIENT
- #include "meta/group.h"
+ #ifdef HAVE_XWAYLAND
  #include "mtk/mtk-x11.h"
-@@ -748,7 +750,7 @@ maybe_leave_show_desktop_mode (MetaWindow *window)
+ #include "x11/meta-x11-display-private.h"
+@@ -891,7 +893,7 @@ maybe_leave_show_desktop_mode (MetaWindow *window)
    MetaWorkspaceManager *workspace_manager = window->display->workspace_manager;
    gboolean is_desktop_or_dock;
  
@@ -690,17 +719,16 @@ index d0126b1b2be20ab5732c188a4eb82b6b0e5e6691..ac81cb40c9c46eb8b6eb966da4a6877a
      return;
  
    /* If the window is a transient for the dock or desktop, don't
-@@ -1278,7 +1280,8 @@ meta_window_constructed (GObject *object)
-                       "Putting window %s on active workspace",
+@@ -1429,7 +1431,7 @@ meta_window_constructed (GObject *object)
                        window->desc);
  
--          set_workspace_state (window, FALSE, workspace_manager->active_workspace);
-+          set_workspace_state (window, FALSE,
+           set_workspace_state (window, FALSE,
+-                               workspace_manager->active_workspace);
 +                               meta_window_get_active_workspace (window));
          }
  
        meta_window_update_struts (window);
-@@ -1480,7 +1483,7 @@ meta_window_unmanage (MetaWindow  *window,
+@@ -1626,7 +1628,7 @@ meta_window_unmanage (MetaWindow  *window,
        meta_topic (META_DEBUG_FOCUS,
                    "Focusing default window since we're unmanaging %s",
                    window->desc);
@@ -709,7 +737,7 @@ index d0126b1b2be20ab5732c188a4eb82b6b0e5e6691..ac81cb40c9c46eb8b6eb966da4a6877a
                                             window,
                                             timestamp);
      }
-@@ -1725,6 +1728,27 @@ meta_window_should_show_on_workspace (MetaWindow    *window,
+@@ -1897,6 +1899,27 @@ meta_window_should_show_on_workspace (MetaWindow    *window,
            meta_window_showing_on_its_workspace (window));
  }
  
@@ -737,7 +765,7 @@ index d0126b1b2be20ab5732c188a4eb82b6b0e5e6691..ac81cb40c9c46eb8b6eb966da4a6877a
  /**
   * meta_window_should_show:
   *
-@@ -1737,10 +1761,8 @@ meta_window_should_show_on_workspace (MetaWindow    *window,
+@@ -1909,10 +1932,8 @@ meta_window_should_show_on_workspace (MetaWindow    *window,
  gboolean
  meta_window_should_show (MetaWindow *window)
  {
@@ -750,7 +778,7 @@ index d0126b1b2be20ab5732c188a4eb82b6b0e5e6691..ac81cb40c9c46eb8b6eb966da4a6877a
  }
  
  /**
-@@ -1774,10 +1796,8 @@ meta_window_should_be_showing_on_workspace (MetaWindow    *window,
+@@ -1946,10 +1967,8 @@ meta_window_should_be_showing_on_workspace (MetaWindow    *window,
  gboolean
  meta_window_should_be_showing (MetaWindow *window)
  {
@@ -763,15 +791,15 @@ index d0126b1b2be20ab5732c188a4eb82b6b0e5e6691..ac81cb40c9c46eb8b6eb966da4a6877a
  }
  
  void
-@@ -4871,7 +4891,6 @@ should_be_on_all_workspaces (MetaWindow *window)
+@@ -5332,7 +5351,6 @@ should_be_on_all_workspaces (MetaWindow *window)
  void
  meta_window_on_all_workspaces_changed (MetaWindow *window)
  {
 -  MetaWorkspaceManager *workspace_manager = window->display->workspace_manager;
    gboolean on_all_workspaces = should_be_on_all_workspaces (window);
+   gboolean became_sticky_for_monitor;
  
-   if (window->on_all_workspaces == on_all_workspaces)
-@@ -4887,7 +4906,7 @@ meta_window_on_all_workspaces_changed (MetaWindow *window)
+@@ -5353,7 +5371,7 @@ meta_window_on_all_workspaces_changed (MetaWindow *window)
      {
        /* We're coming out of the sticky state. Put the window on
         * the currently active workspace. */
@@ -780,25 +808,36 @@ index d0126b1b2be20ab5732c188a4eb82b6b0e5e6691..ac81cb40c9c46eb8b6eb966da4a6877a
      }
  
    set_workspace_state (window, on_all_workspaces, workspace);
+@@ -5361,7 +5379,7 @@ meta_window_on_all_workspaces_changed (MetaWindow *window)
+   if (became_sticky_for_monitor)
+     {
+       meta_window_make_most_recent (window,
+-                                    workspace_manager->active_workspace);
++                                    meta_window_get_active_workspace (window));
+     }
+ }
+ 
 diff --git a/src/core/workspace-private.h b/src/core/workspace-private.h
-index 83fc8ea749e925f2ad2d00c638cab25eaf4fd3c7..df4517b6c187a3b9084d2c9faf7d8ec61d38e5fe 100644
+index 854c7ece4..e2a3b40d8 100644
 --- a/src/core/workspace-private.h
 +++ b/src/core/workspace-private.h
-@@ -102,4 +102,6 @@ MetaWindow * meta_workspace_get_default_focus_window_at_point (MetaWorkspace *wo
+@@ -104,6 +104,8 @@ MetaWindow * meta_workspace_get_default_focus_window_at_point (MetaWorkspace *wo
                                                                 int            root_y);
  GList * meta_workspace_get_default_focus_candidates (MetaWorkspace *workspace);
  
 +void meta_workspace_queue_calc_showing (MetaWorkspace *workspace);
 +
  void meta_workspace_index_changed (MetaWorkspace *workspace);
+ 
+ META_EXPORT_TEST
 diff --git a/src/core/workspace.c b/src/core/workspace.c
-index 0afb83cc7dbc04d46ab94d22c563f9b9a4a93af4..7462a4a95ddb851dded78463c3427962df07b68a 100644
+index 9a97c3f22..208a11c60 100644
 --- a/src/core/workspace.c
 +++ b/src/core/workspace.c
 @@ -40,14 +40,16 @@
  #include "backends/meta-backend-private.h"
  #include "backends/meta-cursor-tracker-private.h"
- #include "backends/meta-logical-monitor.h"
+ #include "backends/meta-logical-monitor-private.h"
 +#include "backends/meta-monitor-manager-private.h"
  #include "cogl/cogl.h"
  #include "compositor/compositor-private.h"
@@ -824,7 +863,7 @@ index 0afb83cc7dbc04d46ab94d22c563f9b9a4a93af4..7462a4a95ddb851dded78463c3427962
        break;
      default:
        G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
-@@ -691,11 +695,60 @@ meta_workspace_activate_with_focus (MetaWorkspace *workspace,
+@@ -714,11 +718,60 @@ meta_workspace_activate_with_focus (MetaWorkspace *workspace,
                                                new_space, direction);
  }
  
@@ -887,19 +926,19 @@ index 0afb83cc7dbc04d46ab94d22c563f9b9a4a93af4..7462a4a95ddb851dded78463c3427962
  
  int
 diff --git a/src/meson.build b/src/meson.build
-index 05df3bfd2818afc20e5c6d3be1e6212ffa6e9a51..1dda52011b0b8d7961cc146c55ee182145757084 100644
+index 60970cefe..cf61b2f12 100644
 --- a/src/meson.build
 +++ b/src/meson.build
-@@ -119,6 +119,7 @@ if have_x11
+@@ -108,6 +108,7 @@ if have_xwayland
+     xdamage_dep,
      x11_xcb_dep,
-     xcb_randr_dep,
      xcb_res_dep,
 +    xcb_util_dep,
      xau_dep,
-     xtst_dep,
    ]
+ endif
 diff --git a/src/meta/meta-workspace-manager.h b/src/meta/meta-workspace-manager.h
-index 777447dcc370495cf22423e4f379a4bc17f23224..23dc2f35a217396e930258ab5d0630d770a7cb87 100644
+index 777447dcc..23dc2f35a 100644
 --- a/src/meta/meta-workspace-manager.h
 +++ b/src/meta/meta-workspace-manager.h
 @@ -80,3 +80,16 @@ int meta_workspace_manager_get_layout_columns (MetaWorkspaceManager *workspace_m
@@ -920,7 +959,7 @@ index 777447dcc370495cf22423e4f379a4bc17f23224..23dc2f35a217396e930258ab5d0630d7
 +META_EXPORT
 +int meta_workspace_manager_get_switch_monitor_index (MetaWorkspaceManager *workspace_manager);
 diff --git a/src/meta/prefs.h b/src/meta/prefs.h
-index 1afc3dc2e43fec93153763c4d65168e0a589695c..51285051c8ad25daac99c0c991eeb676b6d09df9 100644
+index 47c6e5ee4..4d393dce7 100644
 --- a/src/meta/prefs.h
 +++ b/src/meta/prefs.h
 @@ -59,6 +59,7 @@
@@ -939,7 +978,7 @@ index 1afc3dc2e43fec93153763c4d65168e0a589695c..51285051c8ad25daac99c0c991eeb676
    META_PREF_DRAGGABLE_BORDER_WIDTH,
    META_PREF_AUTO_MAXIMIZE,
    META_PREF_CENTER_NEW_WINDOWS,
-@@ -220,6 +222,9 @@ void meta_prefs_set_force_fullscreen (gboolean whether);
+@@ -217,6 +219,9 @@ void meta_prefs_set_force_fullscreen (gboolean whether);
  META_EXPORT
  gboolean meta_prefs_get_workspaces_only_on_primary (void);
  

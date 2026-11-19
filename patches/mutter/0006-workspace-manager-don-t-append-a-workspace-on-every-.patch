@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
+Date: Wed, 18 Nov 2026 17:14:55 -0700
+Subject: [PATCH 6/6] workspace-manager: don't append a workspace on every
+ switch to the last one
+
+gnome-shell's dynamic workspace tracker owns the trailing empty workspace.
+Appending here made each further switch to the last workspace create
+another one (endless workspaces on the second monitor).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/core/meta-workspace-manager.c | 13 ++++---------
+ 1 file changed, 4 insertions(+), 9 deletions(-)
+
+diff --git a/src/core/meta-workspace-manager.c b/src/core/meta-workspace-manager.c
+index 5785b0ba0..638b6469e 100644
+--- a/src/core/meta-workspace-manager.c
++++ b/src/core/meta-workspace-manager.c
+@@ -1350,21 +1350,16 @@ meta_workspace_manager_activate_workspace_for_monitor (MetaWorkspaceManager *wor
+       int to = meta_workspace_index (workspace);
+       MetaMotionDirection direction = to >= from ? META_MOTION_RIGHT : META_MOTION_LEFT;
+ 
+-      if (meta_prefs_get_dynamic_workspaces () &&
+-          to == meta_workspace_manager_get_n_workspaces (workspace_manager) - 1)
+-        meta_workspace_manager_append_new_workspace (workspace_manager, FALSE, timestamp);
+-
++      /* No workspace is appended here: gnome-shell's dynamic workspace
++       * tracker keeps exactly one empty workspace at the end and adds a new
++       * one only once a window lands on the last. Appending on every switch
++       * to the last workspace made each further switch create another one. */
+       meta_compositor_switch_workspace (compositor, old_workspace, workspace, direction);
+       meta_workspace_manager_workspace_switched (workspace_manager, from, to, direction);
+     }
+ 
+   meta_workspace_focus_default_window (workspace, NULL, timestamp);
+ 
+-  if (!old_workspace && meta_prefs_get_dynamic_workspaces () &&
+-      meta_workspace_index (workspace) ==
+-      meta_workspace_manager_get_n_workspaces (workspace_manager) - 1)
+-    meta_workspace_manager_append_new_workspace (workspace_manager, FALSE, timestamp);
+-
+   meta_topic (META_DEBUG_WORKAREA,
+               "Activated workspace %d on monitor %p (was %d)",
+               meta_workspace_index (workspace),

@@ -1,8 +1,19 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
+Date: Wed, 18 Nov 2026 17:14:55 -0700
+Subject: [PATCH 1/6] Per-monitor workspaces: Rob-Keys workspaceAnimation patch
+ on 51.1
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ js/ui/workspaceAnimation.js | 39 +++++++++++++++++++++++++++++--------
+ 1 file changed, 31 insertions(+), 8 deletions(-)
+
 diff --git a/js/ui/workspaceAnimation.js b/js/ui/workspaceAnimation.js
-index c83001496d091e7f70bc9522ada7f97e906eb853..9585ac73fee3f9546c772e030e2b526b4ee0a97a 100644
+index fcfda8a57..2d3500cc8 100644
 --- a/js/ui/workspaceAnimation.js
 +++ b/js/ui/workspaceAnimation.js
-@@ -174,7 +174,9 @@ export const MonitorGroup = GObject.registerClass({
+@@ -220,7 +220,9 @@ export const MonitorGroup = GObject.registerClass({
  
          const workspaceManager = global.workspace_manager;
          const vertical = workspaceManager.layout_rows === -1;
@@ -13,7 +24,7 @@ index c83001496d091e7f70bc9522ada7f97e906eb853..9585ac73fee3f9546c772e030e2b526b
  
          let x = 0;
          let y = 0;
-@@ -313,6 +315,7 @@ export class WorkspaceAnimationController {
+@@ -359,6 +361,7 @@ export class WorkspaceAnimationController {
      constructor() {
          this._movingWindow = null;
          this._switchData = null;
@@ -21,7 +32,7 @@ index c83001496d091e7f70bc9522ada7f97e906eb853..9585ac73fee3f9546c772e030e2b526b
  
          Main.overview.connect('showing', () => {
              if (this._switchData) {
-@@ -357,11 +360,24 @@ export class WorkspaceAnimationController {
+@@ -407,11 +410,24 @@ export class WorkspaceAnimationController {
          if (!workspaceIndices)
              workspaceIndices = [...Array(nWorkspaces).keys()];
  
@@ -49,7 +60,7 @@ index c83001496d091e7f70bc9522ada7f97e906eb853..9585ac73fee3f9546c772e030e2b526b
                  monitor.index !== Main.layoutManager.primaryIndex)
                  continue;
  
-@@ -383,6 +399,7 @@ export class WorkspaceAnimationController {
+@@ -443,6 +459,7 @@ export class WorkspaceAnimationController {
          switchData.monitors.forEach(m => m.destroy());
  
          this.movingWindow = null;
@@ -57,7 +68,7 @@ index c83001496d091e7f70bc9522ada7f97e906eb853..9585ac73fee3f9546c772e030e2b526b
      }
  
      animateSwitch(from, to, direction, onComplete) {
-@@ -426,7 +443,7 @@ export class WorkspaceAnimationController {
+@@ -486,7 +503,7 @@ export class WorkspaceAnimationController {
                  mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
              };
  
@@ -66,7 +77,7 @@ index c83001496d091e7f70bc9522ada7f97e906eb853..9585ac73fee3f9546c772e030e2b526b
                  params.onComplete = () => {
                      this._finishWorkspaceSwitch(this._switchData);
                      onComplete();
-@@ -447,10 +464,13 @@ export class WorkspaceAnimationController {
+@@ -507,10 +524,13 @@ export class WorkspaceAnimationController {
      }
  
      _switchWorkspaceBegin(tracker, monitor) {
@@ -81,7 +92,7 @@ index c83001496d091e7f70bc9522ada7f97e906eb853..9585ac73fee3f9546c772e030e2b526b
          const workspaceManager = global.workspace_manager;
          const horiz = workspaceManager.layout_rows !== -1;
          tracker.orientation = horiz
-@@ -503,9 +523,12 @@ export class WorkspaceAnimationController {
+@@ -563,9 +583,12 @@ export class WorkspaceAnimationController {
                  mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
              };
  

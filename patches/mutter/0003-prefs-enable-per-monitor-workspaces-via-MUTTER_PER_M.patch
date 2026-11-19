@@ -1,0 +1,67 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
+Date: Wed, 18 Nov 2026 17:14:55 -0700
+Subject: [PATCH 3/6] prefs: enable per-monitor workspaces via
+ MUTTER_PER_MONITOR_WORKSPACES=1
+
+Not a GSettings key: dconf is shared with the stock session, whose
+mutter lacks the key, and the opt-in should be per login session.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ data/org.gnome.mutter.gschema.xml.in | 10 ----------
+ src/core/prefs.c                     | 13 ++++++-------
+ 2 files changed, 6 insertions(+), 17 deletions(-)
+
+diff --git a/data/org.gnome.mutter.gschema.xml.in b/data/org.gnome.mutter.gschema.xml.in
+index cc1d1b4c9..40f6c2ef0 100644
+--- a/data/org.gnome.mutter.gschema.xml.in
++++ b/data/org.gnome.mutter.gschema.xml.in
+@@ -62,16 +62,6 @@
+       </description>
+     </key>
+ 
+-    <key name="per-monitor-workspaces" type="b">
+-      <default>false</default>
+-      <summary>Enable per-monitor workspaces</summary>
+-      <description>
+-        If set to true, each monitor can display a different workspace independently.
+-        Workspace switching will only affect the monitor where the cursor is located.
+-        If set to false (default), all monitors switch workspaces together (traditional behavior).
+-      </description>
+-    </key>
+-
+     <key name="focus-change-on-pointer-rest" type="b">
+       <default>false</default>
+       <summary>Delay focus changes until the pointer stops moving</summary>
+diff --git a/src/core/prefs.c b/src/core/prefs.c
+index 9690586a3..afd3c29fc 100644
+--- a/src/core/prefs.c
++++ b/src/core/prefs.c
+@@ -378,13 +378,6 @@ static MetaBoolPreference preferences_bool[] =
+       },
+       &workspaces_only_on_primary,
+     },
+-    {
+-      { "per-monitor-workspaces",
+-        SCHEMA_MUTTER,
+-        META_PREF_PER_MONITOR_WORKSPACES,
+-      },
+-      &per_monitor_workspaces,
+-    },
+     {
+       { "auto-maximize",
+         SCHEMA_MUTTER,
+@@ -990,6 +983,12 @@ meta_prefs_init (void)
+ {
+   GSettings *settings;
+ 
++  /* Enabled per process, not through GSettings: dconf is shared with the
++   * stock GNOME session, whose mutter has no such key, and a separate login
++   * session should be able to opt in without touching the other one. */
++  per_monitor_workspaces =
++    g_strcmp0 (g_getenv ("MUTTER_PER_MONITOR_WORKSPACES"), "1") == 0;
++
+   settings_schemas = g_hash_table_new_full (g_str_hash, g_str_equal,
+                                             g_free, g_object_unref);
+ 

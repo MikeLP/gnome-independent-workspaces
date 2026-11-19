@@ -1,0 +1,69 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
+Date: Wed, 18 Nov 2026 17:14:55 -0700
+Subject: [PATCH 3/6] windowManager: dynamic workspaces respect every monitor's
+ active workspace
+
+Keep a workspace alive while any monitor shows it, re-check on
+monitor-workspace-changed, and count windows on all monitors.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ js/ui/windowManager.js | 24 +++++++++++++++++++++---
+ 1 file changed, 21 insertions(+), 3 deletions(-)
+
+diff --git a/js/ui/windowManager.js b/js/ui/windowManager.js
+index 0ce009cd4..ca92398f5 100644
+--- a/js/ui/windowManager.js
++++ b/js/ui/windowManager.js
+@@ -198,6 +198,10 @@ class WorkspaceTracker {
+         });
+         global.window_manager.connect('switch-workspace',
+             this._queueCheckWorkspaces.bind(this));
++        if (Meta.prefs_get_per_monitor_workspaces?.()) {
++            workspaceManager.connect('monitor-workspace-changed',
++                this._queueCheckWorkspaces.bind(this));
++        }
+ 
+         global.display.connect('window-entered-monitor',
+             this._windowEnteredMonitor.bind(this));
+@@ -280,6 +284,17 @@ class WorkspaceTracker {
+         const activeWorkspaceIndex = workspaceManager.get_active_workspace_index();
+         emptyWorkspaces[activeWorkspaceIndex] = false;
+ 
++        // With per-monitor workspaces every monitor has its own active
++        // workspace; an empty one that some monitor is showing must survive,
++        // or that monitor would jump to a neighbour when its last window closes.
++        if (Meta.prefs_get_per_monitor_workspaces?.()) {
++            for (let m = 0; m < global.display.get_n_monitors(); m++) {
++                const ws = workspaceManager.get_active_workspace_for_monitor_index(m);
++                if (ws && ws.index() >= 0)
++                    emptyWorkspaces[ws.index()] = false;
++            }
++        }
++
+         // Delete empty workspaces except for the last one; do it from the end
+         // to avoid index changes
+         for (i = lastIndex; i >= 0; i--) {
+@@ -318,15 +333,18 @@ class WorkspaceTracker {
+ 
+     _windowLeftMonitor(metaDisplay, monitorIndex, _metaWin) {
+         // If the window left the primary monitor, that
+-        // might make that workspace empty
+-        if (monitorIndex === Main.layoutManager.primaryIndex)
++        // might make that workspace empty (with per-monitor workspaces,
++        // windows on every monitor count)
++        if (monitorIndex === Main.layoutManager.primaryIndex ||
++            Meta.prefs_get_per_monitor_workspaces?.())
+             this._queueCheckWorkspaces();
+     }
+ 
+     _windowEnteredMonitor(metaDisplay, monitorIndex, _metaWin) {
+         // If the window entered the primary monitor, that
+         // might make that workspace non-empty
+-        if (monitorIndex === Main.layoutManager.primaryIndex)
++        if (monitorIndex === Main.layoutManager.primaryIndex ||
++            Meta.prefs_get_per_monitor_workspaces?.())
+             this._queueCheckWorkspaces();
+     }
+ 

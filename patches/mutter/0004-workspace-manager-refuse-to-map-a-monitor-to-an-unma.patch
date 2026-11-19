@@ -1,0 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
+Date: Wed, 18 Nov 2026 17:14:55 -0700
+Subject: [PATCH 4/6] workspace-manager: refuse to map a monitor to an
+ unmanaged workspace
+
+Stale JS handles to workspaces already removed by dynamic workspaces
+left a monitor on index -1.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/core/meta-workspace-manager.c | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/src/core/meta-workspace-manager.c b/src/core/meta-workspace-manager.c
+index 7015f09cc..5785b0ba0 100644
+--- a/src/core/meta-workspace-manager.c
++++ b/src/core/meta-workspace-manager.c
+@@ -1263,6 +1263,15 @@ meta_workspace_manager_activate_workspace_for_monitor (MetaWorkspaceManager *wor
+   g_return_if_fail (META_IS_WORKSPACE (workspace));
+   g_return_if_fail (monitor != NULL);
+ 
++  /* A caller may still hold a workspace that dynamic workspaces already
++   * removed; mapping a monitor to it would leave that monitor on a dead
++   * workspace (index -1) and later dereference freed state. */
++  if (!g_list_find (workspace_manager->workspaces, workspace))
++    {
++      g_warning ("Trying to activate a workspace that is not managed (removed?)");
++      return;
++    }
++
+   old_workspace = g_hash_table_lookup (workspace_manager->monitor_active_workspaces,
+                                        monitor);
+   old_global_workspace = workspace_manager->active_workspace;

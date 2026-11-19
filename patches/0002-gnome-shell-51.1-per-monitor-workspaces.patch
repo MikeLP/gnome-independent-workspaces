@@ -1,3 +1,58 @@
+diff --git a/js/ui/windowManager.js b/js/ui/windowManager.js
+index 0ce009cd4..ca92398f5 100644
+--- a/js/ui/windowManager.js
++++ b/js/ui/windowManager.js
+@@ -198,6 +198,10 @@ class WorkspaceTracker {
+         });
+         global.window_manager.connect('switch-workspace',
+             this._queueCheckWorkspaces.bind(this));
++        if (Meta.prefs_get_per_monitor_workspaces?.()) {
++            workspaceManager.connect('monitor-workspace-changed',
++                this._queueCheckWorkspaces.bind(this));
++        }
+ 
+         global.display.connect('window-entered-monitor',
+             this._windowEnteredMonitor.bind(this));
+@@ -280,6 +284,17 @@ class WorkspaceTracker {
+         const activeWorkspaceIndex = workspaceManager.get_active_workspace_index();
+         emptyWorkspaces[activeWorkspaceIndex] = false;
+ 
++        // With per-monitor workspaces every monitor has its own active
++        // workspace; an empty one that some monitor is showing must survive,
++        // or that monitor would jump to a neighbour when its last window closes.
++        if (Meta.prefs_get_per_monitor_workspaces?.()) {
++            for (let m = 0; m < global.display.get_n_monitors(); m++) {
++                const ws = workspaceManager.get_active_workspace_for_monitor_index(m);
++                if (ws && ws.index() >= 0)
++                    emptyWorkspaces[ws.index()] = false;
++            }
++        }
++
+         // Delete empty workspaces except for the last one; do it from the end
+         // to avoid index changes
+         for (i = lastIndex; i >= 0; i--) {
+@@ -318,15 +333,18 @@ class WorkspaceTracker {
+ 
+     _windowLeftMonitor(metaDisplay, monitorIndex, _metaWin) {
+         // If the window left the primary monitor, that
+-        // might make that workspace empty
+-        if (monitorIndex === Main.layoutManager.primaryIndex)
++        // might make that workspace empty (with per-monitor workspaces,
++        // windows on every monitor count)
++        if (monitorIndex === Main.layoutManager.primaryIndex ||
++            Meta.prefs_get_per_monitor_workspaces?.())
+             this._queueCheckWorkspaces();
+     }
+ 
+     _windowEnteredMonitor(metaDisplay, monitorIndex, _metaWin) {
+         // If the window entered the primary monitor, that
+         // might make that workspace non-empty
+-        if (monitorIndex === Main.layoutManager.primaryIndex)
++        if (monitorIndex === Main.layoutManager.primaryIndex ||
++            Meta.prefs_get_per_monitor_workspaces?.())
+             this._queueCheckWorkspaces();
+     }
+ 
 diff --git a/js/ui/workspaceAnimation.js b/js/ui/workspaceAnimation.js
 index fcfda8a57..2d3500cc8 100644
 --- a/js/ui/workspaceAnimation.js
@@ -96,3 +151,34 @@ index fcfda8a57..2d3500cc8 100644
                          newWs.activate(endTime);
                      this._finishWorkspaceSwitch(switchData);
                  };
+diff --git a/js/ui/workspacesView.js b/js/ui/workspacesView.js
+index 5fcfbb7b3..a6c0f86a4 100644
+--- a/js/ui/workspacesView.js
++++ b/js/ui/workspacesView.js
+@@ -739,7 +739,7 @@ class SecondaryMonitorDisplay extends St.Widget {
+         if (this._workspacesView)
+             this._workspacesView.destroy();
+ 
+-        if (this._settings.get_boolean('workspaces-only-on-primary')) {
++        if (Meta.prefs_get_workspaces_only_on_primary()) {
+             this._workspacesView = new ExtraWorkspaceView(
+                 this._monitorIndex,
+                 this._overviewAdjustment);
+@@ -757,7 +757,7 @@ class SecondaryMonitorDisplay extends St.Widget {
+     _updateThumbnailVisibility() {
+         const visible =
+             this._thumbnails.should_show &&
+-            !this._settings.get_boolean('workspaces-only-on-primary');
++            !Meta.prefs_get_workspaces_only_on_primary();
+ 
+         if (this._thumbnails.visible === visible)
+             return;
+@@ -1175,7 +1175,7 @@ export class WorkspacesDisplay extends St.Widget {
+     }
+ 
+     get _workspacesOnlyOnPrimary() {
+-        return this._settings.get_boolean('workspaces-only-on-primary');
++        return Meta.prefs_get_workspaces_only_on_primary();
+     }
+ 
+     get fitModeAdjustment() {

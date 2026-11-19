@@ -24,6 +24,10 @@ upstream behaviour.
 - A window dragged to another monitor (or evacuated from an unplugged one) takes the workspace
   that monitor shows, so it never vanishes. An explicit drop on a workspace in the overview wins.
 - Dynamic workspaces work as usual and never delete a workspace that some monitor is showing.
+- Monitor sleep/hotplug: each output keeps its workspace (tracked by connector). If a monitor drops
+  out, its windows move to the remaining one and its workspaces join that monitor's list; when it
+  comes back it gets a fresh workspace of its own.
+- With dynamic workspaces turned off (static count), the session uses one shared list.
 - Overview: each monitor shows its own workspace and thumbnails. Wheel, keys and swipes switch
   only the monitor they happen on, and leaving the overview switches nothing.
 - Indicators: the top-bar dots show the primary monitor. Every other monitor gets a thin bar
@@ -44,8 +48,8 @@ its own. To go back to one shared list that every monitor picks from, set
   real windows, then drives it with a virtual keyboard and pointer. Two suites: `owned` (default:
   per-monitor lists, the overview, indicators, self-healing) and `shared` (one shared list: switching,
   visibility, dynamic workspaces, window activation, cross-monitor moves, overview, popup). It is isolated from your session (own D-Bus bus, own dconf database, nothing on screen).
-- Not covered by the test: touchpad swipes (no virtual touchpad), monitor hotplug, more than two
-  monitors.
+- The `owned` suite also reconfigures monitors through DisplayConfig (moves the primary, drops a
+  monitor, brings it back). Not covered: touchpad swipes (no virtual touchpad), more than two monitors.
 - Shell extensions that manage workspaces themselves may not expect per-monitor workspaces.
 
 ## Install

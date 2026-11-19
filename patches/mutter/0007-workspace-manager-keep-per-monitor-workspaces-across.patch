@@ -1,0 +1,183 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
+Date: Wed, 18 Nov 2026 20:50:18 -0700
+Subject: [PATCH 7/7] workspace-manager: keep per-monitor workspaces across
+ monitor reconfiguration
+
+Remember what each output (by connector) shows: logical monitor numbers
+shift when a monitor drops out (DisplayPort monitors asleep), and the
+survivor inherited the vanished monitor's workspace. After a change the
+global active workspace follows the primary, and removing a stale global
+active workspace no longer switches the primary's screen.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/core/meta-workspace-manager-private.h |  3 +
+ src/core/meta-workspace-manager.c         | 83 +++++++++++++++++++++--
+ 2 files changed, 82 insertions(+), 4 deletions(-)
+
+diff --git a/src/core/meta-workspace-manager-private.h b/src/core/meta-workspace-manager-private.h
+index e4d3ba448..a7ea57686 100644
+--- a/src/core/meta-workspace-manager-private.h
++++ b/src/core/meta-workspace-manager-private.h
+@@ -41,6 +41,9 @@ struct _MetaWorkspaceManager
+ 
+   /* Per-monitor workspace tracking */
+   GHashTable *monitor_active_workspaces;  /* MetaLogicalMonitor* -> MetaWorkspace* */
++  /* connector name -> MetaWorkspace*: what each physical output last showed.
++   * Survives monitor reconfiguration, where logical monitor numbers shift. */
++  GHashTable *connector_workspaces;
+   int switch_monitor_index;
+ 
+   int rows_of_workspaces;
+diff --git a/src/core/meta-workspace-manager.c b/src/core/meta-workspace-manager.c
+index 638b6469e..503455ea9 100644
+--- a/src/core/meta-workspace-manager.c
++++ b/src/core/meta-workspace-manager.c
+@@ -35,6 +35,8 @@
+ #include "core/workspace-private.h"
+ #include "meta/meta-backend.h"
+ #include "meta/meta-context.h"
++#include "meta/meta-logical-monitor.h"
++#include "meta/meta-monitor.h"
+ #include "meta/meta-enum-types.h"
+ #include "meta/prefs.h"
+ #include "meta/util.h"
+@@ -120,6 +122,8 @@ meta_workspace_manager_finalize (GObject *object)
+ 
+   g_clear_pointer (&workspace_manager->monitor_active_workspaces,
+                    g_hash_table_destroy);
++  g_clear_pointer (&workspace_manager->connector_workspaces,
++                   g_hash_table_destroy);
+ 
+   G_OBJECT_CLASS (meta_workspace_manager_parent_class)->finalize (object);
+ }
+@@ -251,6 +255,8 @@ meta_workspace_manager_new (MetaDisplay *display)
+   workspace_manager->display = display;
+   workspace_manager->active_workspace = NULL;
+   workspace_manager->workspaces = NULL;
++  workspace_manager->connector_workspaces =
++    g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+   workspace_manager->monitor_active_workspaces =
+     g_hash_table_new_full (g_direct_hash, g_direct_equal, g_object_unref, NULL);
+   workspace_manager->switch_monitor_index = -1;
+@@ -289,6 +295,14 @@ meta_workspace_manager_new (MetaDisplay *display)
+   return workspace_manager;
+ }
+ 
++static const char *
++logical_monitor_connector (MetaLogicalMonitor *logical_monitor)
++{
++  GList *monitors = meta_logical_monitor_get_monitors (logical_monitor);
++
++  return monitors ? meta_monitor_get_connector (monitors->data) : NULL;
++}
++
+ static void
+ on_monitors_changed (MetaMonitorManager   *monitor_manager,
+                     MetaWorkspaceManager *workspace_manager)
+@@ -321,9 +335,23 @@ on_monitors_changed (MetaMonitorManager   *monitor_manager,
+       MetaLogicalMonitor *monitor = l->data;
+       MetaWorkspace *workspace;
+ 
+-      /* Try to restore previous workspace for this monitor */
+-      workspace = g_hash_table_lookup (old_monitors,
+-                                       GINT_TO_POINTER (monitor->number));
++      /* Restore what this physical output showed, by connector: logical
++       * monitor numbers shift when another monitor drops out (e.g. a
++       * DisplayPort monitor going to sleep), and the survivor must not
++       * inherit the vanished monitor's workspace. */
++      workspace = NULL;
++      if (logical_monitor_connector (monitor))
++        {
++          workspace = g_hash_table_lookup (workspace_manager->connector_workspaces,
++                                           logical_monitor_connector (monitor));
++          if (workspace && !g_list_find (workspace_manager->workspaces, workspace))
++            workspace = NULL;
++        }
++
++      /* Otherwise the previous workspace of this monitor number */
++      if (!workspace)
++        workspace = g_hash_table_lookup (old_monitors,
++                                         GINT_TO_POINTER (monitor->number));
+ 
+       if (!workspace)
+         {
+@@ -342,6 +370,29 @@ on_monitors_changed (MetaMonitorManager   *monitor_manager,
+           g_hash_table_replace (workspace_manager->monitor_active_workspaces,
+                                 g_object_ref (monitor),
+                                 workspace);
++          if (logical_monitor_connector (monitor))
++            g_hash_table_replace (workspace_manager->connector_workspaces,
++                                  g_strdup (logical_monitor_connector (monitor)),
++                                  workspace);
++        }
++    }
++
++  /* The global active workspace is the primary monitor's; the primary may
++   * have changed (or moved to another output). */
++  if (meta_prefs_get_per_monitor_workspaces ())
++    {
++      MetaLogicalMonitor *primary =
++        meta_monitor_manager_get_primary_logical_monitor (monitor_manager);
++      MetaWorkspace *primary_workspace = primary
++        ? g_hash_table_lookup (workspace_manager->monitor_active_workspaces, primary)
++        : NULL;
++
++      if (primary_workspace && primary_workspace != workspace_manager->active_workspace)
++        {
++          workspace_manager->active_workspace = primary_workspace;
++          g_signal_emit (workspace_manager,
++                         workspace_manager_signals[ACTIVE_WORKSPACE_CHANGED],
++                         0);
+         }
+     }
+ 
+@@ -437,8 +488,21 @@ meta_workspace_manager_remove_workspace (MetaWorkspaceManager *workspace_manager
+           MetaMonitorManager *monitor_manager = meta_backend_get_monitor_manager (backend);
+           MetaLogicalMonitor *primary =
+             meta_monitor_manager_get_primary_logical_monitor (monitor_manager);
++          MetaWorkspace *primary_workspace = primary
++            ? g_hash_table_lookup (workspace_manager->monitor_active_workspaces, primary)
++            : NULL;
+ 
+-          if (primary)
++          if (primary_workspace && primary_workspace != workspace)
++            {
++              /* The primary shows another workspace (the global active one
++               * was stale, e.g. after the primary moved to another monitor):
++               * adopt it rather than switching the primary's screen. */
++              workspace_manager->active_workspace = primary_workspace;
++              g_signal_emit (workspace_manager,
++                             workspace_manager_signals[ACTIVE_WORKSPACE_CHANGED],
++                             0);
++            }
++          else if (primary)
+             meta_workspace_manager_activate_workspace_for_monitor (workspace_manager,
+                                                                    neighbour,
+                                                                    primary,
+@@ -467,6 +531,13 @@ meta_workspace_manager_remove_workspace (MetaWorkspaceManager *workspace_manager
+               meta_workspace_queue_calc_showing (neighbour);
+             }
+         }
++
++      g_hash_table_iter_init (&iter, workspace_manager->connector_workspaces);
++      while (g_hash_table_iter_next (&iter, &key, &value))
++        {
++          if (value == workspace)
++            g_hash_table_iter_remove (&iter);
++        }
+     }
+ 
+   /* To emit the signal after removing the workspace */
+@@ -1291,6 +1362,10 @@ meta_workspace_manager_activate_workspace_for_monitor (MetaWorkspaceManager *wor
+   g_hash_table_replace (workspace_manager->monitor_active_workspaces,
+                         g_object_ref (monitor),
+                         workspace);
++  if (logical_monitor_connector (monitor))
++    g_hash_table_replace (workspace_manager->connector_workspaces,
++                          g_strdup (logical_monitor_connector (monitor)),
++                          workspace);
+ 
+   /* Update global active_workspace if this is the primary monitor */
+   context = meta_display_get_context (workspace_manager->display);

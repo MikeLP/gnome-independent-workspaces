@@ -1,0 +1,193 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
+Date: Wed, 18 Nov 2026 20:50:18 -0700
+Subject: [PATCH 9/9] workspaceOwners: owners by connector; hotplug recheck;
+ static workspaces shared
+
+- Owner = connector of the monitor, so ownership survives index shifts;
+  workspaces of a monitor that is gone follow their windows, empty ones
+  go to the primary.
+- Re-check ownership on monitors-changed.
+- Primary taken from mutter (valid before the layout manager is set up).
+- Static workspaces fall back to the shared list (the bookkeeping lives
+  in the dynamic-workspace tracker).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ js/ui/windowManager.js   |  4 +++
+ js/ui/workspaceOwners.js | 70 ++++++++++++++++++++++++++++++----------
+ 2 files changed, 57 insertions(+), 17 deletions(-)
+
+diff --git a/js/ui/windowManager.js b/js/ui/windowManager.js
+index 9f32b7109..cb9a03209 100644
+--- a/js/ui/windowManager.js
++++ b/js/ui/windowManager.js
+@@ -202,6 +202,10 @@ class WorkspaceTracker {
+         if (Meta.prefs_get_per_monitor_workspaces?.()) {
+             workspaceManager.connect('monitor-workspace-changed',
+                 this._queueCheckWorkspaces.bind(this));
++            // Hotplug / wake-up: re-check ownership once mutter has moved
++            // the windows and remapped each monitor's workspace.
++            global.backend.get_monitor_manager().connect('monitors-changed',
++                this._queueCheckWorkspaces.bind(this));
+         }
+ 
+         global.display.connect('window-entered-monitor',
+diff --git a/js/ui/workspaceOwners.js b/js/ui/workspaceOwners.js
+index f3567d550..d03306c47 100644
+--- a/js/ui/workspaceOwners.js
++++ b/js/ui/workspaceOwners.js
+@@ -11,6 +11,8 @@
+ //     another monitor already adopt that monitor's workspace in mutter).
+ //
+ // Disable (fall back to one shared list) with PMW_SHARED_WORKSPACES=1.
++// Static workspaces (dynamic workspaces off) also use the shared list: the
++// per-monitor bookkeeping runs in the dynamic-workspace tracker.
+ 
+ import GLib from 'gi://GLib';
+ import Meta from 'gi://Meta';
+@@ -23,6 +25,7 @@ import * as Main from './main.js';
+  */
+ export function enabled() {
+     return (Meta.prefs_get_per_monitor_workspaces?.() ?? false) &&
++        Meta.prefs_get_dynamic_workspaces() &&
+         GLib.getenv('PMW_SHARED_WORKSPACES') !== '1';
+ }
+ 
+@@ -40,29 +43,52 @@ class WorkspaceOwners extends Signals.EventEmitter {
+     constructor() {
+         super();
+ 
+-        // MetaWorkspace (the wrapper is kept alive by this map) -> monitor index
++        // MetaWorkspace (the wrapper is kept alive by this map) -> connector
++        // of the owner monitor. Connectors, not monitor indices: indices shift
++        // when a monitor drops out (e.g. a DisplayPort monitor asleep).
+         this._owner = new Map();
+ 
+         const {workspaceManager} = global;
+         for (let i = 0; i < workspaceManager.n_workspaces; i++)
+-            this._owner.set(workspaceManager.get_workspace_by_index(i), this._primary());
++            this._owner.set(workspaceManager.get_workspace_by_index(i), this._connectorOf(this._primary()));
+ 
+         workspaceManager.connect('workspace-added', (_wm, index) => {
+             const ws = workspaceManager.get_workspace_by_index(index);
+             if (ws && !this._owner.has(ws))
+-                this._owner.set(ws, this._pendingOwner ?? this._primary());
++                this._owner.set(ws, this._connectorOf(this._pendingOwner ?? this._primary()));
+         });
+         workspaceManager.connect('workspace-removed', () => this._dropDead());
+     }
+ 
+     _primary() {
+-        return Main.layoutManager?.primaryIndex ?? 0;
++        // mutter's view: valid before the shell's layout manager is set up
++        return global.display.get_primary_monitor();
+     }
+ 
+     _nMonitors() {
+         return global.display.get_n_monitors();
+     }
+ 
++    _logicalMonitors() {
++        return global.backend.get_monitor_manager().get_logical_monitors();
++    }
++
++    // monitor index -> connector of its (first) output
++    _connectorOf(index) {
++        const lm = this._logicalMonitors().find(l => l.get_number() === index);
++        return lm?.get_monitors()[0]?.get_connector() ?? `#${index}`;
++    }
++
++    // connector -> monitor index, or -1 when that monitor is not there
++    _indexOf(connector) {
++        for (const lm of this._logicalMonitors()) {
++            if (lm.get_monitors().some(m => m.get_connector() === connector))
++                return lm.get_number();
++        }
++        const m = /^#(\d+)$/.exec(connector ?? '');
++        return m && Number(m[1]) < this._nMonitors() ? Number(m[1]) : -1;
++    }
++
+     _dropDead() {
+         // Compare with the live list: index() on a removed workspace trips a
+         // mutter assertion.
+@@ -81,14 +107,20 @@ class WorkspaceOwners extends Signals.EventEmitter {
+             this.emit('changed');
+     }
+ 
++    /**
++     * @param {Meta.Workspace} ws
++     * @returns {number} index of the owner monitor, -1 if it is not connected
++     */
+     ownerOf(ws) {
+-        return this._owner.get(ws) ?? this._primary();
++        const connector = this._owner.get(ws);
++        return connector === undefined ? this._primary() : this._indexOf(connector);
+     }
+ 
+     setOwner(ws, monitor) {
+-        if (this._owner.get(ws) === monitor)
++        const connector = this._connectorOf(monitor);
++        if (this._owner.get(ws) === connector)
+             return;
+-        this._owner.set(ws, monitor);
++        this._owner.set(ws, connector);
+         this.emit('changed');
+     }
+ 
+@@ -106,7 +138,7 @@ class WorkspaceOwners extends Signals.EventEmitter {
+         } finally {
+             this._pendingOwner = null;
+         }
+-        this._owner.set(ws, monitor);
++        this._owner.set(ws, this._connectorOf(monitor));
+         this.emit('changed');
+         return ws;
+     }
+@@ -171,18 +203,13 @@ class WorkspaceOwners extends Signals.EventEmitter {
+         this._dropDead();
+         let changed = false;
+         const assign = (ws, m) => {
+-            if (this._owner.get(ws) !== m) {
+-                this._owner.set(ws, m);
++            const connector = this._connectorOf(m);
++            if (this._owner.get(ws) !== connector) {
++                this._owner.set(ws, connector);
+                 changed = true;
+             }
+         };
+ 
+-        // Owners pointing at monitors that no longer exist go to the primary.
+-        for (const [ws, m] of this._owner) {
+-            if (m >= nMonitors)
+-                assign(ws, this._primary());
+-        }
+-
+         // 3: windows decide. A workspace whose windows all sit on another
+         // monitor moves to that monitor (unless its owner is showing it);
+         // stray windows go to their monitor's current workspace.
+@@ -204,7 +231,9 @@ class WorkspaceOwners extends Signals.EventEmitter {
+             const monitors = new Set(windows.map(w => w.get_monitor()));
+             if (monitors.size === 1) {
+                 const [m] = monitors;
+-                if (m !== owner && this.activeFor(owner) !== ws)
++                // owner < 0: its monitor is gone; the workspace follows its
++                // windows (mutter moved them to a remaining monitor)
++                if (m !== owner && (owner < 0 || this.activeFor(owner) !== ws))
+                     assign(ws, m);
+             }
+             for (const win of windows) {
+@@ -219,6 +248,13 @@ class WorkspaceOwners extends Signals.EventEmitter {
+             }
+         }
+ 
++        // Empty workspaces of a monitor that is gone go to the primary (its
++        // dynamic-workspace bookkeeping then drops the extra empty ones).
++        for (const ws of [...this._owner.keys()]) {
++            if (this.ownerOf(ws) < 0 && !windowsByWs.has(ws))
++                assign(ws, this._primary());
++        }
++
+         // 1 + 2: each monitor shows a workspace it owns.
+         const now = global.get_current_time();
+         for (let m = 0; m < nMonitors; m++) {

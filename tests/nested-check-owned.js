@@ -200,6 +200,111 @@ export async function run() {
     await sleep(500);
     check(state() === beforeHide, `leaving the overview switched nothing (${beforeHide} -> ${state()})`);
 
+    // 12. An app started while the pointer is on sec lands on sec's own workspace
+    await pointerTo(sec);
+    Gio.Subprocess.new(['gjs', '-m', `${HERE}/client.js`, 'own-C'], Gio.SubprocessFlags.NONE);
+    const c = await waitFor(() => windowByTitle('own-C'), 'window C');
+    await settle();
+    check(owners.ownerOf(c.get_workspace()) === c.get_monitor() && shown(c),
+        `new window C: on a workspace of its monitor ${c.get_monitor()}, visible (${state()})`);
+
+    // 13. Monitor reconfiguration through DisplayConfig, like DisplayPort
+    //     monitors dropping out on sleep: make the second monitor primary
+    //     (the real setup), drop the other one, bring it back.
+    // DisplayConfig is served by this very process: calls must be async, or
+    // they block the main loop that has to answer them.
+    Gio._promisify(Gio.DBusConnection.prototype, 'call', 'call_finish');
+    const dc = (method, params, replyType) => Gio.DBus.session.call(
+        'org.gnome.Mutter.DisplayConfig', '/org/gnome/Mutter/DisplayConfig',
+        'org.gnome.Mutter.DisplayConfig', method, params,
+        replyType ? new GLib.VariantType(replyType) : null, Gio.DBusCallFlags.NONE, -1, null);
+    const getState = async () => {
+        const [serial, monitors, logical] = (await dc('GetCurrentState', null,
+            '(ua((ssss)a(siiddada{sv})a{sv})a(iiduba(ssss)a{sv})a{sv})')).deepUnpack();
+        const currentMode = {};
+        for (const [[connector], modes] of monitors) {
+            const mode = modes.find(m => m[6]['is-current']?.unpack()) ?? modes[0];
+            currentMode[connector] = mode[0];
+        }
+        return {serial, currentMode, logical};
+    };
+    const apply = async layout => {
+        const st = await getState();
+        const configs = layout.map(({x, y, primary, connector}) =>
+            [x, y, 1.0, 0, primary, [[connector, st.currentMode[connector], {}]]]);
+        await dc('ApplyMonitorsConfig', new GLib.Variant('(uua(iiduba(ssa{sv}))a{sv})',
+            [st.serial, 1, configs, {}]), null);
+    };
+    const allWindowsOk = () => global.get_window_actors().map(x => x.meta_window)
+        .filter(w => !w.on_all_workspaces && w.get_workspace() && ['own-C', 'own-A', 'own-B'].includes(w.get_title()))
+        // on a workspace of its own monitor, and visible exactly when that
+        // monitor shows that workspace
+        .every(w => owners.ownerOf(w.get_workspace()) === w.get_monitor() &&
+            shown(w) === (wsOn(w.get_monitor()) === w.get_workspace()));
+    const detail = () => {
+        const n = global.display.get_n_monitors();
+        const mons = [...Array(n).keys()].map(m =>
+            `m${m}:ws${wsOn(m)?.index()}(own m${wsOn(m) ? owners.ownerOf(wsOn(m)) : '-'})`).join(' ');
+        const wins = global.get_window_actors().map(x => x.meta_window)
+            .filter(w => ['own-A', 'own-B', 'own-C'].includes(w.get_title()))
+            .map(w => `${w.get_title()}@m${w.get_monitor()}:ws${w.get_workspace()?.index()}(own m${owners.ownerOf(w.get_workspace())})${shown(w) ? '' : ' HIDDEN'}`).join(' ');
+        return `primary=${global.display.get_primary_monitor()} ${mons} | ${wins}`;
+    };
+    const monitorsOk = () => {
+        const n = global.display.get_n_monitors();
+        for (let m = 0; m < n; m++) {
+            if (!wsOn(m) || owners.ownerOf(wsOn(m)) !== m)
+                return false;
+        }
+        return true;
+    };
+
+    let reconfigured = true;
+    const st0 = await getState();
+    const layout0 = st0.logical.map(([x, y,,, primary, [[connector]]]) => ({x, y, primary, connector}))
+        .sort((p, q) => p.x - q.x);
+    try {
+        await apply(layout0.map((l, i) => ({...l, primary: i === layout0.length - 1}))); // right one primary
+    } catch (e) {
+        reconfigured = false;
+        print(`skip  monitor reconfiguration not supported here: ${e.message}`);
+    }
+    if (reconfigured) {
+        await waitFor(() => Main.layoutManager.primaryIndex === global.display.get_primary_monitor() &&
+            global.display.get_primary_monitor() === layout0.length - 1, 'primary moved to the right monitor');
+        await sleep(800);
+        check(monitorsOk() && allWindowsOk(), `primary switched to monitor ${global.display.get_primary_monitor()}: rules hold [${detail()}]`);
+
+        // drop the left (now non-primary) monitor: indices shift
+        const right = layout0.length - 1;
+        const rightShows = wsOn(right);
+        const rightVisible = [a, b, c].filter(w => shown(w)).map(w => w.get_title());
+        await apply([{...layout0[layout0.length - 1], x: 0, y: 0, primary: true}]);
+        await waitFor(() => global.display.get_n_monitors() === 1, 'one monitor left');
+        await sleep(1000);
+        check(wsOn(0) === rightShows && rightVisible.every(t => shown(windowByTitle(t))),
+            `left monitor gone: the right one keeps its workspace, [${rightVisible}] stay visible [${detail()}]`);
+        check(monitorsOk() && allWindowsOk(),
+            `left monitor gone: windows evacuated to the remaining monitor, consistent [${detail()}]`);
+
+        // bring it back
+        await apply(layout0.map((l, i) => ({...l, primary: i === layout0.length - 1})));
+        await waitFor(() => global.display.get_n_monitors() === 2, 'two monitors again');
+        await sleep(1000);
+        check(wsOn(right) === rightShows && rightVisible.every(t => shown(windowByTitle(t))),
+            `left monitor back: the right one still on its workspace, [${rightVisible}] visible [${detail()}]`);
+        check(monitorsOk() && allWindowsOk(),
+            `left monitor back: each monitor shows its own workspace, windows fine [${detail()}]`);
+        for (let m = 0; m < 2; m++)
+            check(owners.listFor(m).length >= 1, `monitor ${m} has its own list (${owners.listFor(m).length})`);
+
+        await apply(layout0); // original layout
+        await waitFor(() => global.display.get_primary_monitor() === layout0.findIndex(l => l.primary), 'original layout');
+        await sleep(800);
+        check(monitorsOk() && allWindowsOk(), `original layout restored, rules hold [${detail()}]`);
+    }
+    c.kill();
+
     a.kill();
     b.kill();
     await settle();

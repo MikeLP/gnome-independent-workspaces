@@ -46,7 +46,8 @@ its own. To go back to one shared list that every monitor picks from, set
 - Used daily on two 4K monitors at scale 2.
 - `tests/run-nested-check.sh` starts a throwaway **headless** shell with two virtual monitors and
   real windows, then drives it with a virtual keyboard and pointer. Two suites: `owned` (default:
-  per-monitor lists, the overview, indicators, self-healing) and `shared` (one shared list: switching,
+  per-monitor lists, the overview, indicators, self-healing, modal dialogs on the secondary
+  monitor) and `shared` (one shared list: switching,
   visibility, dynamic workspaces, window activation, cross-monitor moves, overview, popup). It is isolated from your session (own D-Bus bus, own dconf database, nothing on screen).
 - The `owned` suite also reconfigures monitors through DisplayConfig (moves the primary, drops a
   monitor, brings it back). Not covered: touchpad swipes (no virtual touchpad), more than two monitors.

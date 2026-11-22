@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
 Date: Wed, 18 Nov 2026 17:14:55 -0700
-Subject: [PATCH 5/7] Per-monitor: window activation and monitor moves respect
+Subject: [PATCH 5/8] Per-monitor: window activation and monitor moves respect
  each monitor's workspace
 
 - activate_with_focus(): with a window, switch only the monitor holding it

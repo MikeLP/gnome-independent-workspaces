@@ -1,0 +1,65 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
+Date: Sat, 21 Nov 2026 18:26:02 -0700
+Subject: [PATCH 8/8] window: focus a modal transient on its monitor's
+ workspace
+
+With per-monitor workspaces, focusing a window that has a modal dialog
+moved the dialog (and with it its ancestors) to the global active
+workspace, which belongs to the primary monitor. On another monitor the
+dialog then hid; since it had focus, hiding focused its ancestor, whose
+focus is redirected to the dialog again: endless recursion until the
+stack overflowed and gnome-shell crashed (a click on a window with a
+modal dialog on the secondary monitor was enough).
+
+Use the active workspace of the window's own monitor, and if the dialog
+still would not be showing, focus the window itself instead of the
+dialog. Without per-monitor workspaces nothing changes.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/core/window.c | 28 +++++++++++++++++++++++++---
+ 1 file changed, 25 insertions(+), 3 deletions(-)
+
+diff --git a/src/core/window.c b/src/core/window.c
+index f28310887..f2a1debdd 100644
+--- a/src/core/window.c
++++ b/src/core/window.c
+@@ -5209,12 +5209,34 @@ meta_window_focus (MetaWindow  *window,
+       !modal_transient->unmanaging &&
+       meta_window_transient_can_focus (modal_transient))
+     {
++      /* With per-monitor workspaces this is the workspace of the window's own
++       * monitor: the global active one belongs to the primary monitor, and
++       * moving the dialog there (its ancestors follow) would hide the whole
++       * family on any other monitor. Without per-monitor workspaces it is the
++       * global active workspace, as before. */
++      MetaWorkspace *workspace = meta_window_get_active_workspace (window);
++
+       meta_topic (META_DEBUG_FOCUS,
+                   "%s has %s as a modal transient, so focusing it instead.",
+                   window->desc, modal_transient->desc);
+-      if (!meta_window_located_on_workspace (modal_transient, workspace_manager->active_workspace))
+-        meta_window_change_workspace (modal_transient, workspace_manager->active_workspace);
+-      window = modal_transient;
++      if (!meta_window_located_on_workspace (modal_transient, workspace))
++        meta_window_change_workspace (modal_transient, workspace);
++
++      /* The dialog can still be hidden, e.g. on a monitor that shows another
++       * workspace. Redirecting focus to it then re-hides it, and if it had
++       * focus, hiding focuses its ancestor, which lands here again: endless
++       * recursion. Focus the window itself instead. */
++      if (meta_prefs_get_per_monitor_workspaces () &&
++          !meta_window_should_be_showing (modal_transient))
++        {
++          meta_topic (META_DEBUG_FOCUS,
++                      "Modal transient %s is not showing, focusing %s itself",
++                      modal_transient->desc, window->desc);
++        }
++      else
++        {
++          window = modal_transient;
++        }
+     }
+ 
+   meta_window_flush_calc_showing (window);

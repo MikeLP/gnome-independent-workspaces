@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
 Date: Wed, 18 Nov 2026 17:14:55 -0700
-Subject: [PATCH 2/7] prefs: per-monitor workspaces imply
+Subject: [PATCH 2/8] prefs: per-monitor workspaces imply
  workspaces-only-on-primary=false
 
 Both sessions share dconf; forcing this in code keeps the per-monitor

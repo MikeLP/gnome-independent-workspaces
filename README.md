@@ -21,12 +21,14 @@ upstream behaviour.
 - Super+Shift+PgUp/PgDn moves the focused window within its own monitor.
 - Activating a window from Alt+Tab, the dock or a notification switches only the monitor that
   window is on.
-- A window dragged to another monitor (or evacuated from an unplugged one) takes the workspace
-  that monitor shows, so it never vanishes. An explicit drop on a workspace in the overview wins.
+- A window dragged to another monitor takes the workspace that monitor shows, so it never
+  vanishes. An explicit drop on a workspace in the overview wins.
 - Dynamic workspaces work as usual and never delete a workspace that some monitor is showing.
 - Monitor sleep/hotplug: each output keeps its workspace (tracked by connector). If a monitor drops
-  out, its windows move to the remaining one and its workspaces join that monitor's list; when it
-  comes back it gets a fresh workspace of its own.
+  out, its workspaces join the remaining monitor's list with their windows on them (switch there to
+  reach them). When it comes back, its windows return to it and it shows the workspace it showed
+  before. A window moved to another workspace in the meantime returns too, onto the workspace that
+  monitor shows.
 - With dynamic workspaces turned off (static count), the session uses one shared list.
 - Overview: each monitor shows its own workspace and thumbnails. Wheel, keys and swipes switch
   only the monitor they happen on, and leaving the overview switches nothing.

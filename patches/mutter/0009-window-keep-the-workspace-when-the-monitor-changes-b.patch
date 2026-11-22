@@ -1,0 +1,55 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
+Date: Sat, 21 Nov 2026 18:41:57 -0700
+Subject: [PATCH 09/10] window: keep the workspace when the monitor changes by
+ reconfiguration
+
+With per-monitor workspaces a window carried to another monitor takes
+the workspace that monitor shows. On a monitor reconfiguration (unplug,
+a DisplayPort monitor asleep, its return) that only happened to windows
+whose logical monitor object changed, which depends on the numbering:
+dropping monitor 1 piled its windows onto monitor 0's current workspace
+and emptied its workspaces, while dropping monitor 0 kept them. On
+return the windows went back to their monitor but stayed on the other
+monitor's workspace, hidden on both.
+
+Skip it for FORCE updates (monitors-changed only). Windows keep their
+workspaces, which follow them to the remaining monitor in gnome-shell;
+when the monitor comes back mutter returns its windows and it shows its
+workspace again.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/core/window.c | 18 ++++++++++++++----
+ 1 file changed, 14 insertions(+), 4 deletions(-)
+
+diff --git a/src/core/window.c b/src/core/window.c
+index f2a1debdd..8f24701fa 100644
+--- a/src/core/window.c
++++ b/src/core/window.c
+@@ -4319,11 +4319,21 @@ meta_window_update_monitor (MetaWindow                   *window,
+         meta_window_change_workspace (window, workspace_manager->active_workspace);
+ 
+       /* With per-monitor workspaces a window lives on whatever workspace its
+-       * monitor shows: carried (or evacuated on unplug) to a monitor showing
+-       * another workspace, it must not vanish. Dropping it on a specific
+-       * workspace (overview) changes the workspace after the monitor change,
+-       * see moveWindowToMonitorAndWorkspace() in gnome-shell, so that wins. */
++       * monitor shows: carried to a monitor showing another workspace, it
++       * must not vanish. Dropping it on a specific workspace (overview)
++       * changes the workspace after the monitor change, see
++       * moveWindowToMonitorAndWorkspace() in gnome-shell, so that wins.
++       *
++       * Not on a monitor reconfiguration (FORCE: unplug, a DisplayPort
++       * monitor asleep, its return): windows keep their workspaces then.
++       * The workspaces of a monitor that dropped out follow its windows to
++       * the remaining one (gnome-shell), and when it comes back mutter
++       * returns the windows to it and it shows its workspace again. Moving
++       * them here would empty and drop those workspaces, and only for the
++       * windows whose logical monitor object changed, which depends on the
++       * monitor numbering. */
+       if (meta_prefs_get_per_monitor_workspaces () &&
++          !(flags & META_WINDOW_UPDATE_MONITOR_FLAGS_FORCE) &&
+           window->monitor &&
+           window->workspace &&
+           !window->on_all_workspaces)

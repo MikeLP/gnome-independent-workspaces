@@ -1,0 +1,77 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
+Date: Sat, 21 Nov 2026 18:41:58 -0700
+Subject: [PATCH 11/11] workspaceOwners: re-home windows when a monitor returns
+ to a taken-over workspace
+
+A monitor back from sleep shows its workspace again, which its
+neighbour took over while it was away and may be showing. All its
+windows are back on the returning monitor, so the workspace goes with
+them; the neighbour gets one of its own. Also run reconcile passes until
+nothing changes (at most 3): a pass can switch a monitor to another
+workspace after the windows were placed, and the next pass re-homes
+them instead of leaving them hidden.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ js/ui/workspaceOwners.js | 32 +++++++++++++++++++++++++-------
+ 1 file changed, 25 insertions(+), 7 deletions(-)
+
+diff --git a/js/ui/workspaceOwners.js b/js/ui/workspaceOwners.js
+index d03306c47..55cfe5222 100644
+--- a/js/ui/workspaceOwners.js
++++ b/js/ui/workspaceOwners.js
+@@ -196,11 +196,25 @@ class WorkspaceOwners extends Signals.EventEmitter {
+      * workspace, a workspace activated across monitors.
+      */
+     reconcile() {
+-        const {workspaceManager} = global;
+-        const nMonitors = this._nMonitors();
+-        if (nMonitors < 1)
++        if (this._nMonitors() < 1)
+             return;
+         this._dropDead();
++        // A pass may switch a monitor to another workspace after the windows
++        // were already placed (e.g. a monitor back from sleep showing the
++        // same workspace as its neighbour); the next pass re-homes them.
++        let changed = false;
++        for (let pass = 0; pass < 3; pass++) {
++            if (!this._reconcilePass())
++                break;
++            changed = true;
++        }
++        if (changed)
++            this.emit('changed');
++    }
++
++    _reconcilePass() {
++        const {workspaceManager} = global;
++        const nMonitors = this._nMonitors();
+         let changed = false;
+         const assign = (ws, m) => {
+             const connector = this._connectorOf(m);
+@@ -232,8 +246,13 @@ class WorkspaceOwners extends Signals.EventEmitter {
+             if (monitors.size === 1) {
+                 const [m] = monitors;
+                 // owner < 0: its monitor is gone; the workspace follows its
+-                // windows (mutter moved them to a remaining monitor)
+-                if (m !== owner && (owner < 0 || this.activeFor(owner) !== ws))
++                // windows (mutter moved them to a remaining monitor).
++                // Both monitors showing it (a monitor back from sleep shows
++                // its workspace again, which the neighbour took over and is
++                // showing): the one with the windows gets it, rule 2 below
++                // gives the other one a workspace of its own.
++                if (m !== owner && (owner < 0 || this.activeFor(owner) !== ws ||
++                                    this.activeFor(m) === ws))
+                     assign(ws, m);
+             }
+             for (const win of windows) {
+@@ -274,7 +293,6 @@ class WorkspaceOwners extends Signals.EventEmitter {
+             changed = true;
+         }
+ 
+-        if (changed)
+-            this.emit('changed');
++        return changed;
+     }
+ }

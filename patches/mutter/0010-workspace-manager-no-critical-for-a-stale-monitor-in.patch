@@ -1,0 +1,88 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
+Date: Sat, 21 Nov 2026 18:41:58 -0700
+Subject: [PATCH 10/10] workspace-manager: no critical for a stale monitor
+ index
+
+meta_workspace_manager_{get_active,activate}_workspace_for_monitor_index()
+already fall back when there is no such monitor, but the lookup asserted
+first. A stale index is normal while monitors are reconfigured: a
+handler of the old layout (an overview adjustment of the monitor that
+dropped out) still runs. Check the range before the lookup.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/core/meta-workspace-manager.c | 37 ++++++++++++++++++-------------
+ 1 file changed, 21 insertions(+), 16 deletions(-)
+
+diff --git a/src/core/meta-workspace-manager.c b/src/core/meta-workspace-manager.c
+index 503455ea9..c904009ff 100644
+--- a/src/core/meta-workspace-manager.c
++++ b/src/core/meta-workspace-manager.c
+@@ -1463,6 +1463,25 @@ meta_workspace_manager_get_active_workspace_for_monitor (MetaWorkspaceManager *w
+                              monitor);
+ }
+ 
++/* By its current number. A stale number is normal while monitors are being
++ * reconfigured: a handler of the old layout can still run after a monitor
++ * dropped out. That is no monitor, not a programming error. */
++static MetaLogicalMonitor *
++logical_monitor_from_index (MetaWorkspaceManager *workspace_manager,
++                            int                   monitor_index)
++{
++  MetaContext *context = meta_display_get_context (workspace_manager->display);
++  MetaBackend *backend = meta_context_get_backend (context);
++  MetaMonitorManager *monitor_manager = meta_backend_get_monitor_manager (backend);
++
++  if (monitor_index < 0 ||
++      monitor_index >= meta_monitor_manager_get_num_logical_monitors (monitor_manager))
++    return NULL;
++
++  return meta_monitor_manager_get_logical_monitor_from_number (monitor_manager,
++                                                               monitor_index);
++}
++
+ /**
+  * meta_workspace_manager_get_active_workspace_for_monitor_index:
+  * @workspace_manager: a #MetaWorkspaceManager
+@@ -1476,18 +1495,11 @@ MetaWorkspace *
+ meta_workspace_manager_get_active_workspace_for_monitor_index (MetaWorkspaceManager *workspace_manager,
+                                                                int                   monitor_index)
+ {
+-  MetaContext *context;
+-  MetaBackend *backend;
+-  MetaMonitorManager *monitor_manager;
+   MetaLogicalMonitor *monitor;
+ 
+   g_return_val_if_fail (META_IS_WORKSPACE_MANAGER (workspace_manager), NULL);
+ 
+-  context = meta_display_get_context (workspace_manager->display);
+-  backend = meta_context_get_backend (context);
+-  monitor_manager = meta_backend_get_monitor_manager (backend);
+-  monitor = meta_monitor_manager_get_logical_monitor_from_number (monitor_manager,
+-                                                                  monitor_index);
++  monitor = logical_monitor_from_index (workspace_manager, monitor_index);
+   return monitor
+     ? meta_workspace_manager_get_active_workspace_for_monitor (workspace_manager, monitor)
+     : workspace_manager->active_workspace;
+@@ -1499,19 +1511,12 @@ meta_workspace_manager_activate_workspace_for_monitor_index (MetaWorkspaceManage
+                                                              int                   monitor_index,
+                                                              guint32               timestamp)
+ {
+-  MetaContext *context;
+-  MetaBackend *backend;
+-  MetaMonitorManager *monitor_manager;
+   MetaLogicalMonitor *monitor;
+ 
+   g_return_if_fail (META_IS_WORKSPACE_MANAGER (workspace_manager));
+   g_return_if_fail (META_IS_WORKSPACE (workspace));
+ 
+-  context = meta_display_get_context (workspace_manager->display);
+-  backend = meta_context_get_backend (context);
+-  monitor_manager = meta_backend_get_monitor_manager (backend);
+-  monitor = meta_monitor_manager_get_logical_monitor_from_number (monitor_manager,
+-                                                                  monitor_index);
++  monitor = logical_monitor_from_index (workspace_manager, monitor_index);
+   if (monitor)
+     meta_workspace_manager_activate_workspace_for_monitor (workspace_manager,
+                                                            workspace,

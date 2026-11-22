@@ -297,7 +297,7 @@ export async function run() {
             [st.serial, 1, configs, {}]), null);
     };
     const allWindowsOk = () => global.get_window_actors().map(x => x.meta_window)
-        .filter(w => !w.on_all_workspaces && w.get_workspace() && ['own-C', 'own-A', 'own-B'].includes(w.get_title()))
+        .filter(w => !w.on_all_workspaces && w.get_workspace() && ['own-C', 'own-A', 'own-B', 'own-L'].includes(w.get_title()))
         // on a workspace of its own monitor, and visible exactly when that
         // monitor shows that workspace
         .every(w => owners.ownerOf(w.get_workspace()) === w.get_monitor() &&
@@ -307,7 +307,7 @@ export async function run() {
         const mons = [...Array(n).keys()].map(m =>
             `m${m}:ws${wsOn(m)?.index()}(own m${wsOn(m) ? owners.ownerOf(wsOn(m)) : '-'})`).join(' ');
         const wins = global.get_window_actors().map(x => x.meta_window)
-            .filter(w => ['own-A', 'own-B', 'own-C'].includes(w.get_title()))
+            .filter(w => ['own-A', 'own-B', 'own-C', 'own-L'].includes(w.get_title()))
             .map(w => `${w.get_title()}@m${w.get_monitor()}:ws${w.get_workspace()?.index()}(own m${owners.ownerOf(w.get_workspace())})${shown(w) ? '' : ' HIDDEN'}`).join(' ');
         return `primary=${global.display.get_primary_monitor()} ${mons} | ${wins}`;
     };
@@ -336,28 +336,73 @@ export async function run() {
         await sleep(800);
         check(monitorsOk() && allWindowsOk(), `primary switched to monitor ${global.display.get_primary_monitor()}: rules hold [${detail()}]`);
 
-        // drop the left (now non-primary) monitor: indices shift
-        const right = layout0.length - 1;
+        // A window on the left (now non-primary) monitor, followed through
+        // the unplug: its workspace joins the remaining monitor while it is
+        // away, and both come back with the monitor.
+        const left = 0, right = layout0.length - 1;
+        await pointerTo(left);
+        Gio.Subprocess.new(['gjs', '-m', `${HERE}/client.js`, 'own-L'], Gio.SubprocessFlags.NONE);
+        const l = await waitFor(() => windowByTitle('own-L'), 'window L');
+        if (l.get_monitor() !== left)
+            l.move_to_monitor(left);
+        await waitFor(() => l.get_monitor() === left && shown(l), 'L visible on the left monitor');
+        await settle();
+        const lWs = l.get_workspace();
+        check(wsOn(left) === lWs && owners.ownerOf(lWs) === left, `L on the left monitor's workspace [${detail()}]`);
+
+        // drop the left monitor: indices shift
         const rightShows = wsOn(right);
-        const rightVisible = [a, b, c].filter(w => shown(w)).map(w => w.get_title());
-        await apply([{...layout0[layout0.length - 1], x: 0, y: 0, primary: true}]);
+        const rightVisible = [a, b, c].filter(w => w.get_monitor() === right && shown(w)).map(w => w.get_title());
+        await apply([{...layout0[right], x: 0, y: 0, primary: true}]);
         await waitFor(() => global.display.get_n_monitors() === 1, 'one monitor left');
         await sleep(1000);
         check(wsOn(0) === rightShows && rightVisible.every(t => shown(windowByTitle(t))),
             `left monitor gone: the right one keeps its workspace, [${rightVisible}] stay visible [${detail()}]`);
+        check(l.get_workspace() === lWs && owners.ownerOf(lWs) === 0,
+            `left monitor gone: L keeps its workspace, which joins the remaining monitor's list [${detail()}]`);
         check(monitorsOk() && allWindowsOk(),
             `left monitor gone: windows evacuated to the remaining monitor, consistent [${detail()}]`);
 
         // bring it back
-        await apply(layout0.map((l, i) => ({...l, primary: i === layout0.length - 1})));
+        await apply(layout0.map((x, i) => ({...x, primary: i === right})));
         await waitFor(() => global.display.get_n_monitors() === 2, 'two monitors again');
         await sleep(1000);
         check(wsOn(right) === rightShows && rightVisible.every(t => shown(windowByTitle(t))),
             `left monitor back: the right one still on its workspace, [${rightVisible}] visible [${detail()}]`);
+        check(l.get_monitor() === left && l.get_workspace() === lWs && wsOn(left) === lWs && shown(l),
+            `left monitor back: L back on it, on its workspace, visible [${detail()}]`);
         check(monitorsOk() && allWindowsOk(),
             `left monitor back: each monitor shows its own workspace, windows fine [${detail()}]`);
         for (let m = 0; m < 2; m++)
             check(owners.listFor(m).length >= 1, `monitor ${m} has its own list (${owners.listFor(m).length})`);
+
+        // Drop the right (primary, higher-numbered) monitor. mutter used to
+        // move its windows onto the left monitor's current workspace (only
+        // for the monitor whose logical monitor object went away), so its
+        // workspaces emptied and on return its windows sat hidden on the
+        // left monitor's workspace.
+        const rWins = [a, b, c].filter(w => w.get_monitor() === right);
+        const rWs = new Map(rWins.map(w => [w, w.get_workspace()]));
+        await apply([{...layout0[left], x: 0, y: 0, primary: true}]);
+        await waitFor(() => global.display.get_n_monitors() === 1, 'only the left monitor');
+        await sleep(1000);
+        check(rWins.every(w => w.get_workspace() === rWs.get(w)) && wsOn(0) === lWs && shown(l),
+            `right monitor gone: its windows keep their workspaces, the left one still shows L [${detail()}]`);
+        check(monitorsOk() && allWindowsOk(), `right monitor gone: consistent [${detail()}]`);
+        // while it is away, look at its workspace on the remaining monitor
+        manager.activate_workspace_for_monitor_index(rightShows, 0, global.get_current_time());
+        await settle();
+        check(rightVisible.every(t => shown(windowByTitle(t))),
+            `remaining monitor switched to the right one's workspace: [${rightVisible}] visible there [${detail()}]`);
+
+        await apply(layout0.map((x, i) => ({...x, primary: i === right})));
+        await waitFor(() => global.display.get_n_monitors() === 2, 'two monitors again');
+        await sleep(1000);
+        check(wsOn(right) === rightShows && rightVisible.every(t => shown(windowByTitle(t))) &&
+              rWins.every(w => w.get_monitor() === right && w.get_workspace() === rWs.get(w)),
+            `right monitor back: its windows back on it, on their workspaces, [${rightVisible}] visible [${detail()}]`);
+        check(wsOn(left) === lWs && shown(l), `left monitor back on its own workspace with L [${detail()}]`);
+        check(monitorsOk() && allWindowsOk(), `right monitor back: rules hold [${detail()}]`);
 
         await apply(layout0); // original layout
         await waitFor(() => global.display.get_primary_monitor() === layout0.findIndex(l => l.primary), 'original layout');
@@ -365,6 +410,7 @@ export async function run() {
         check(monitorsOk() && allWindowsOk(), `original layout restored, rules hold [${detail()}]`);
     }
     c.kill();
+    windowByTitle('own-L')?.kill();
 
     a.kill();
     b.kill();

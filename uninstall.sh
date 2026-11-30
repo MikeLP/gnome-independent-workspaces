@@ -30,6 +30,17 @@ elif [ -e "$DESKTOP_FILE" ]; then
     sudo rm -f "$DESKTOP_FILE"
 fi
 
+# Ubuntu, native builds: the deb-src entries scripts/install-build-deps.sh added.
+UBUNTU_SRC=/etc/apt/sources.list.d/gnome-independent-workspaces-src.sources
+if [ -e "$UBUNTU_SRC" ]; then
+    if [ -n "${PMW_SKIP_SYSTEM:-}" ]; then
+        echo "skipped (PMW_SKIP_SYSTEM): sudo rm -f $UBUNTU_SRC"
+    else
+        echo "== deb-src entries added for the build (needs sudo): $UBUNTU_SRC"
+        sudo rm -f "$UBUNTU_SRC"
+    fi
+fi
+
 # GDM remembers the last session per user (AccountsService). Point it back at the default
 # so the next login does not look for the removed one.
 user_path=/org/freedesktop/Accounts/User$(id -u)
@@ -46,16 +57,39 @@ if [ "${1:-}" != --keep-build ]; then
     rm -rf "${XDG_CACHE_HOME:-$HOME/.cache}/pmw-diag" "${XDG_CONFIG_HOME:-$HOME/.config}/pmw"
     # Only a directory of our own (.../pmw/usr): never remove a parent like ~/.local.
     if [ "$(basename "$(dirname "$PREFIX")")" = pmw ]; then
-        echo "== removing the build: $(dirname "$PREFIX"), src/*/build-*"
+        echo "== removing the build: $(dirname "$PREFIX") and the build directories in src/"
         rm -rf "$(dirname "$PREFIX")"
     else
         echo "PREFIX $PREFIX is not <dir>/pmw/usr; remove it yourself if it holds only this build" >&2
     fi
-    rm -rf "$HERE"/src/mutter/build-* "$HERE"/src/gnome-shell/build-*
-    if [ "${1:-}" != --keep-images ] && command -v podman >/dev/null; then
-        for image in $(podman images --format '{{.Repository}}:{{.Tag}}' |
-            grep '^localhost/gnome-independent-workspaces-build:' || true); do
-            podman rmi "$image" >/dev/null && echo "removed image $image"
+    native_build=$(ls -d "$HERE"/src/mutter/build-*-native 2>/dev/null || true)
+    # Only meson build directories: gnome-shell's sources have a build-aux/ of their own.
+    for dir in "$HERE"/src/mutter/build-* "$HERE"/src/gnome-shell/build-*; do
+        if [ -d "$dir/meson-private" ]; then
+            rm -rf "$dir"
+        fi
+    done
+    record="${XDG_DATA_HOME:-$HOME/.local/share}/gnome-independent-workspaces/build-deps-installed.txt"
+    if [ -s "$record" ]; then
+        # System packages are left alone: other software may use them by now. The commands
+        # mark them as automatically installed, so autoremove drops only those nothing needs.
+        echo "note: scripts/install-build-deps.sh installed $(wc -l <"$record") packages, listed in $record."
+        echo "      They stay installed. To remove the ones nothing else needs:"
+        if command -v dnf >/dev/null; then
+            echo "        sudo dnf mark dependency \$(cat $record) && sudo dnf autoremove"
+        else
+            echo "        sudo apt-mark auto \$(cat $record) && sudo apt-get autoremove --purge"
+        fi
+    elif [ -n "$native_build" ]; then
+        echo "note: the build dependencies of the --native build stay installed (see README.md)"
+    fi
+    if [ "${1:-}" != --keep-images ]; then
+        for engine in podman docker; do
+            command -v "$engine" >/dev/null || continue
+            for image in $("$engine" images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null |
+                grep '^localhost/gnome-independent-workspaces-build:' || true); do
+                "$engine" rmi "$image" >/dev/null && echo "removed $engine image $image"
+            done
         done
     fi
 fi

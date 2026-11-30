@@ -1,0 +1,3 @@
+# Build context of Containerfile.*: only what the images copy, not src/ (sources, builds).
+*
+!scripts/install-build-deps.sh

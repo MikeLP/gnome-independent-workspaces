@@ -76,11 +76,16 @@ settings schemas and D-Bus interfaces did not change, so the 51.1 session works 
 
 ## Install
 
-You need `git`, `podman` (rootless) and about 3 GB of disk for the build container, plus `sudo`
-once for the login-screen entry:
+You need `git`, a container engine — `podman` or `docker` — and about 3 GB of disk for the build
+container, plus `sudo` once for the login-screen entry:
 
     sudo dnf install git podman       # Fedora
     sudo apt install git podman       # Ubuntu
+
+Docker works too: if it is installed and you can use it (you are in the `docker` group), and
+podman is not, the build uses it; with both installed, `CONTAINER_ENGINE=docker ./install.sh`
+picks Docker. Rootful Docker builds as your user, so every file stays yours. No container at all:
+see [Build without containers](#build-without-containers).
 
 Then:
 
@@ -89,9 +94,32 @@ Then:
     ./install.sh            # or ./install.sh --test to run the headless checks first
 
 `install.sh` checks the system, clones mutter and gnome-shell 51.1 from gitlab.gnome.org and
-applies `patches/`, builds them in a rootless container (`Containerfile.<distro>`, the first run
-takes several minutes), installs the per-user session files and, with `sudo`, the login-screen
-entry. **Keep this directory**: the session starts `session/pmw-gnome-shell` from it.
+applies `patches/`, builds them in a container (`Containerfile.<distro>`, the first run takes
+several minutes), installs the per-user session files and, with `sudo`, the login-screen entry.
+**Keep this directory**: the session starts `session/pmw-gnome-shell` from it.
+
+### Build without containers
+
+    ./install.sh --native
+
+builds on your system directly. The build needs the development packages that the distribution's
+own mutter and gnome-shell are built with; `scripts/install-build-deps.sh` installs them
+system-wide with `sudo`, after showing what it will do and asking (`install.sh --native` runs it
+when the tools are missing). That is a few hundred `-devel`/`-dev` packages, about 1-2 GB. On
+Ubuntu it also adds `deb-src` entries in a file of its own,
+`/etc/apt/sources.list.d/gnome-independent-workspaces-src.sources`, which `uninstall.sh`
+removes. The build itself runs as your user (it refuses to run as root) and installs only into
+`~/.local/opt/pmw`: a dry run checks every install path first and stops if one would leave it.
+
+The packages the script added are listed in
+`~/.local/share/gnome-independent-workspaces/build-deps-installed.txt`. They stay installed after
+`uninstall.sh`, which prints how to remove them:
+
+    sudo dnf mark dependency $(cat ~/.local/share/gnome-independent-workspaces/build-deps-installed.txt) && sudo dnf autoremove        # Fedora
+    sudo apt-mark auto $(cat ~/.local/share/gnome-independent-workspaces/build-deps-installed.txt) && sudo apt-get autoremove --purge  # Ubuntu
+
+(Marked as automatically installed, `autoremove` drops only the ones nothing else needs. Look at
+the list it proposes before you confirm.)
 
 Log out, click your user name, then the gear icon (bottom right), and choose
 **GNOME (independent workspaces)**. GDM remembers the choice; switch back the same way.
@@ -106,10 +134,13 @@ Exactly these, all removed by `./uninstall.sh`:
   `~/.config/gnome-session/sessions/gnome-pmw.session` — the session definition.
 - `/usr/share/wayland-sessions/gnome-pmw.desktop` — the login-screen entry (the only file
   outside your home, installed with `sudo`).
-- The build container image `localhost/gnome-independent-workspaces-build:<distro>` and the
-  build directories under `src/`.
+- The build container image `localhost/gnome-independent-workspaces-build:<distro>` (podman or
+  docker) and the build directories under `src/`.
+- With `--native` only: the build dependencies (system packages, see above) and, on Ubuntu, the
+  `deb-src` file. Their list stays in `~/.local/share/gnome-independent-workspaces/`.
 
-Nothing else: no system packages are replaced, and the patches write no settings. Your GNOME
+Nothing else: no system packages are replaced (with `--native`, build dependencies are added),
+and the patches write no settings. Your GNOME
 settings (dconf) are shared between the two sessions, exactly as when you switch between any two
 GNOME sessions.
 

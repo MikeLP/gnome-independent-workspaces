@@ -2,9 +2,6 @@
 # Used by build.sh; nothing from here is installed on the host.
 FROM docker.io/library/ubuntu:26.10
 
-ENV DEBIAN_FRONTEND=noninteractive
-RUN sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources && \
-    apt-get update && \
-    apt-get install -y --no-install-recommends ca-certificates git meson ninja-build gcc g++ sassc libxcb-util-dev && \
-    apt-get build-dep -y mutter gnome-shell && \
-    rm -rf /var/lib/apt/lists/*
+COPY scripts/install-build-deps.sh /tmp/
+RUN DISTRO=ubuntu-26.10 /tmp/install-build-deps.sh --yes && \
+    rm -rf /var/lib/apt/lists/* /tmp/install-build-deps.sh

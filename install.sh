@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # Install the "GNOME (independent workspaces)" login session: fetch mutter/gnome-shell,
-# apply patches/, build them in a container, install the per-user session files and,
-# with sudo, the login-screen entry. The stock GNOME session and system packages are not
-# touched. Run again after a system GNOME update to rebuild. Undo with ./uninstall.sh.
+# apply patches/, build them (in a container, or natively with --native), install the
+# per-user session files and, with sudo, the login-screen entry. The stock GNOME session is
+# not touched, and neither are system packages unless --native installs build dependencies.
+# Run again after a system GNOME update to rebuild. Undo with ./uninstall.sh.
 #
-#   ./install.sh            build and install
+#   ./install.sh            build in a container (podman, or docker) and install
 #   ./install.sh --test     also run the headless checks before installing (a few minutes)
+#   ./install.sh --native   build on this system without a container; installs the build
+#                           dependencies system-wide first, asking (scripts/install-build-deps.sh)
 #
 # Keep this directory: the session starts session/pmw-gnome-shell from here.
 set -euo pipefail
@@ -15,6 +18,16 @@ DESKTOP_FILE=/usr/share/wayland-sessions/gnome-pmw.desktop
 TARGET_MAJOR=51
 
 die() { echo "install: $*" >&2; exit 1; }
+
+run_tests=
+native=
+for arg in "$@"; do
+    case "$arg" in
+    --test) run_tests=1 ;;
+    --native) native=1 ;;
+    *) die "unknown option $arg (--test, --native)" ;;
+    esac
+done
 
 # shellcheck source=/dev/null
 distro=$(. /etc/os-release && echo "${ID}-${VERSION_ID}")
@@ -26,16 +39,30 @@ system=$(/usr/bin/gnome-shell --version 2>/dev/null | awk '{print $NF}') ||
     die "gnome-shell is not installed"
 [ "${system%%.*}" = "$TARGET_MAJOR" ] ||
     die "system gnome-shell is $system; these patches are for GNOME $TARGET_MAJOR"
-for tool in podman git; do
-    command -v "$tool" >/dev/null || die "$tool is needed (Fedora: sudo dnf install $tool; Ubuntu: sudo apt install $tool)"
-done
+if [ -n "$native" ]; then
+    for tool in git meson ninja gcc sassc pkg-config; do
+        if ! command -v "$tool" >/dev/null; then
+            "$HERE/scripts/install-build-deps.sh" || die "no build dependencies, nothing built"
+            break
+        fi
+    done
+else
+    command -v git >/dev/null || die "git is needed (Fedora: sudo dnf install git; Ubuntu: sudo apt install git)"
+    command -v podman >/dev/null || command -v docker >/dev/null ||
+        die "podman or docker is needed for the container build (Fedora: sudo dnf install podman;" \
+            "Ubuntu: sudo apt install podman), or use --native"
+    if [ "${CONTAINER_ENGINE:-}" = docker ] || ! command -v podman >/dev/null; then
+        docker info >/dev/null 2>&1 ||
+            die "docker is installed but not usable by you (is the daemon running, are you in the docker group?)"
+    fi
+fi
 
 if [ ! -d "$HERE/src/mutter" ] || [ ! -d "$HERE/src/gnome-shell" ]; then
     "$HERE/scripts/fetch-sources.sh"
 fi
-PREFIX="$PREFIX" "$HERE/build.sh"
+PREFIX="$PREFIX" "$HERE/build.sh" ${native:+--native}
 
-if [ "${1:-}" = --test ]; then
+if [ -n "$run_tests" ]; then
     PMW_PREFIX="$PREFIX" "$HERE/tests/run-nested-check.sh" ||
         die "the headless checks failed; not installing the session (see the log above)"
 fi

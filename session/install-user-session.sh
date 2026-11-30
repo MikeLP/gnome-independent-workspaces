@@ -13,7 +13,7 @@ SESSION="$CFG/gnome-session/sessions/gnome-pmw.session"
 
 if [ "${1:-}" = uninstall ]; then
     rm -rf "$TARGET_D" "$SHELL_UNIT" "$OLD_SHELL_D" "$SESSION"
-    systemctl --user daemon-reload
+    systemctl --user daemon-reload || echo "warning: systemctl --user daemon-reload failed; the next login picks the change up" >&2
     echo "removed user parts; also run: sudo rm /usr/share/wayland-sessions/gnome-pmw.desktop"
     exit 0
 fi
@@ -63,6 +63,6 @@ OOMScoreAdjust=-1000
 END
 
 chmod +x "$HERE/pmw-gnome-shell"
-systemctl --user daemon-reload
+systemctl --user daemon-reload || echo "warning: systemctl --user daemon-reload failed; the next login picks the change up" >&2
 echo "user parts installed."
 echo "login-screen entry (root): sudo install -m 644 $HERE/gnome-pmw.desktop /usr/share/wayland-sessions/gnome-pmw.desktop"

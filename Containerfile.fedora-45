@@ -2,6 +2,5 @@
 # Used by build.sh; nothing from here is installed on the host.
 FROM registry.fedoraproject.org/fedora:45
 
-RUN dnf -y install dnf5-plugins git meson ninja-build gcc sassc xcb-util-devel && \
-    dnf -y builddep --enablerepo=fedora-source --enablerepo=updates-source mutter gnome-shell && \
-    dnf clean all
+COPY scripts/install-build-deps.sh /tmp/
+RUN DISTRO=fedora-45 /tmp/install-build-deps.sh --yes && dnf clean all && rm /tmp/install-build-deps.sh

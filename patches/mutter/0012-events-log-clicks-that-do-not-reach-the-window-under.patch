@@ -1,0 +1,402 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 15:50:13 -0700
+Subject: [PATCH 12/13] events: log clicks that do not reach the window under
+ the pointer
+
+With per-monitor workspaces, write one journal line ("pmw-click") when
+three presses in a row do not reach the window drawn under the pointer,
+and one more when clicks reach it again. A window that looks normal but
+ignores the mouse can have several causes that look alike from outside:
+an invisible actor on top, a client input region that leaves the point
+out, a modal transient, a window marked not alive, a shell grab or a
+window drag. The line names what picking found, who has the pointer
+focus, whether the point is inside the client's input region, modal
+transients, the alive flag, the grab and any window drag.
+
+Adds meta_surface_actor_get_input_region() for that.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/compositor/meta-surface-actor.c |  11 +
+ src/compositor/meta-surface-actor.h |   1 +
+ src/core/events.c                   | 298 +++++++++++++++++++++++++++-
+ 3 files changed, 307 insertions(+), 3 deletions(-)
+
+diff --git a/src/compositor/meta-surface-actor.c b/src/compositor/meta-surface-actor.c
+index 472be8596..35d4177d4 100644
+--- a/src/compositor/meta-surface-actor.c
++++ b/src/compositor/meta-surface-actor.c
+@@ -732,6 +732,17 @@ queue_redraw_for_region (MetaSurfaceActor *surface_actor,
+     }
+ }
+ 
++/* Returns: (transfer none) (nullable): the client's input region in actor
++ * coordinates, or %NULL when the whole surface takes input. */
++MtkRegion *
++meta_surface_actor_get_input_region (MetaSurfaceActor *self)
++{
++  MetaSurfaceActorPrivate *priv =
++    meta_surface_actor_get_instance_private (self);
++
++  return priv->input_region;
++}
++
+ void
+ meta_surface_actor_set_input_region (MetaSurfaceActor *self,
+                                      MtkRegion        *region)
+diff --git a/src/compositor/meta-surface-actor.h b/src/compositor/meta-surface-actor.h
+index 9dce86158..0bf19413b 100644
+--- a/src/compositor/meta-surface-actor.h
++++ b/src/compositor/meta-surface-actor.h
+@@ -39,6 +39,7 @@ gboolean meta_surface_actor_is_obscured_on_stage_view (MetaSurfaceActor *self,
+ 
+ void meta_surface_actor_set_input_region (MetaSurfaceActor *self,
+                                           MtkRegion        *region);
++MtkRegion * meta_surface_actor_get_input_region (MetaSurfaceActor *self);
+ void meta_surface_actor_set_opaque_region (MetaSurfaceActor *self,
+                                            MtkRegion        *region);
+ 
+diff --git a/src/core/events.c b/src/core/events.c
+index b2e89dd49..9a30a90eb 100644
+--- a/src/core/events.c
++++ b/src/core/events.c
+@@ -29,11 +29,17 @@
+ #include "backends/meta-dnd-private.h"
+ #include "backends/meta-idle-manager.h"
+ #include "compositor/compositor-private.h"
++#include "compositor/meta-surface-actor.h"
+ #include "compositor/meta-window-actor-private.h"
++#include "compositor/meta-window-drag.h"
+ #include "core/display-private.h"
+ #include "core/window-private.h"
+ #include "meta/meta-backend.h"
++#include "meta/meta-workspace-manager.h"
++#include "meta/prefs.h"
++#include "meta/workspace.h"
+ #include "wayland/meta-wayland-private.h"
++#include "wayland/meta-wayland-surface-private.h"
+ 
+ #include "backends/native/meta-backend-native.h"
+ 
+@@ -89,6 +95,274 @@ get_window_for_event (MetaDisplay        *display,
+     return NULL;
+ }
+ 
++/* Per-monitor workspaces: notice clicks that do not reach the window shown
++ * under the pointer, and write why to the journal (grep "pmw-click"). Such a
++ * window looks normal but ignores the mouse, and from the outside the causes
++ * look alike: an invisible actor on top, a client input region that leaves the
++ * point out, a modal transient, a window marked not alive, or a stuck grab or
++ * drag. One line per episode, after CLICK_DROP_REPORT_AFTER presses in a row
++ * on the same window; one more line when clicks reach it again. */
++#define CLICK_DROP_REPORT_AFTER 3
++#define CLICK_DROP_GAP_US (10 * G_USEC_PER_SEC)
++
++static struct
++{
++  MetaWindow *window; /* identity only, never dereferenced */
++  char *desc;
++  int count;
++  int64_t last_us;
++  gboolean reported;
++} click_drop;
++
++static void
++click_drop_reset (void)
++{
++  g_clear_pointer (&click_drop.desc, g_free);
++  click_drop.window = NULL;
++  click_drop.count = 0;
++  click_drop.reported = FALSE;
++}
++
++/* The topmost window actually drawn at x,y (frame rect, so a client-side
++ * shadow does not count), regardless of what picking finds there. */
++static MetaWindow *
++shown_window_at (MetaDisplay *display,
++                 float        x,
++                 float        y)
++{
++  GList *l;
++
++  for (l = g_list_last (meta_compositor_get_window_actors (display->compositor));
++       l; l = l->prev)
++    {
++      MetaWindowActor *window_actor = l->data;
++      ClutterActor *actor = CLUTTER_ACTOR (window_actor);
++      MetaWindow *window = meta_window_actor_get_meta_window (window_actor);
++      MtkRectangle rect;
++
++      if (!window || window->unmanaging || window->override_redirect ||
++          !clutter_actor_is_mapped (actor) ||
++          clutter_actor_get_paint_opacity (actor) == 0)
++        continue;
++
++      meta_window_get_frame_rect (window, &rect);
++      if (x >= rect.x && x < rect.x + rect.width &&
++          y >= rect.y && y < rect.y + rect.height)
++        return window;
++    }
++
++  return NULL;
++}
++
++static void
++append_window (GString    *s,
++               MetaWindow *window)
++{
++  MetaWorkspaceManager *manager = window->display->workspace_manager;
++  MetaWorkspace *workspace = meta_window_get_workspace (window);
++  MetaWorkspace *monitor_workspace = NULL;
++  int monitor = meta_window_get_monitor (window);
++  g_autofree char *title = g_strdup (meta_window_get_title (window));
++
++  if (monitor >= 0)
++    monitor_workspace =
++      meta_workspace_manager_get_active_workspace_for_monitor_index (manager,
++                                                                     monitor);
++  if (title && g_utf8_strlen (title, -1) > 48)
++    *g_utf8_offset_to_pointer (title, 48) = '\0';
++
++  g_string_append_printf (s, "%s \"%s\" monitor=%d ws=%d monitor-ws=%d",
++                          window->desc, title ? title : "", monitor,
++                          workspace ? meta_workspace_index (workspace) : -1,
++                          monitor_workspace ?
++                          meta_workspace_index (monitor_workspace) : -1);
++}
++
++static void
++append_actor (GString      *s,
++              ClutterActor *actor)
++{
++  int depth;
++
++  if (!actor)
++    {
++      g_string_append (s, "none");
++      return;
++    }
++
++  for (depth = 0; actor && depth < 4; depth++, actor = clutter_actor_get_parent (actor))
++    {
++      const char *name = clutter_actor_get_name (actor);
++
++      g_string_append_printf (s, "%s%s%s%s", depth ? " < " : "",
++                              G_OBJECT_TYPE_NAME (actor),
++                              name ? ":" : "", name ? name : "");
++    }
++}
++
++static gboolean
++append_modal_transient (MetaWindow *transient,
++                        void       *data)
++{
++  GString *s = data;
++
++  if (transient->type != META_WINDOW_MODAL_DIALOG || transient->unmanaging)
++    return TRUE;
++
++  g_string_append (s, " modal-transient=[");
++  append_window (s, transient);
++  g_string_append_printf (s, " hidden=%d mapped=%d should-show=%d]",
++                          transient->hidden, transient->mapped,
++                          meta_window_should_be_showing (transient));
++  return TRUE;
++}
++
++/* Whether the client's input region of the main surface covers x,y. */
++static void
++append_input_region (GString    *s,
++                     MetaWindow *window,
++                     float       x,
++                     float       y)
++{
++  MetaWindowActor *window_actor = meta_window_actor_from_window (window);
++  MetaSurfaceActor *surface_actor =
++    window_actor ? meta_window_actor_get_surface (window_actor) : NULL;
++  MtkRegion *region;
++  MtkRectangle extents;
++  float local_x, local_y;
++
++  if (!surface_actor)
++    {
++      g_string_append (s, " surface=none");
++      return;
++    }
++
++  g_string_append_printf (s, " reactive=%d",
++                          clutter_actor_get_reactive (CLUTTER_ACTOR (surface_actor)));
++
++  region = meta_surface_actor_get_input_region (surface_actor);
++  if (!region)
++    {
++      g_string_append (s, " input-region=whole");
++      return;
++    }
++
++  extents = mtk_region_get_extents (region);
++  g_string_append_printf (s, " input-region=%d rects [%d,%d %dx%d]",
++                          mtk_region_num_rectangles (region),
++                          extents.x, extents.y, extents.width, extents.height);
++  if (clutter_actor_transform_stage_point (CLUTTER_ACTOR (surface_actor),
++                                           x, y, &local_x, &local_y))
++    {
++      g_string_append_printf (s, " point %.0f,%.0f %s", local_x, local_y,
++                              mtk_region_contains_point (region,
++                                                         (int) local_x,
++                                                         (int) local_y) ?
++                              "inside" : "OUTSIDE");
++    }
++}
++
++static void
++check_click_delivery (MetaDisplay           *display,
++                      const ClutterEvent    *event,
++                      ClutterActor          *event_actor,
++                      MetaWaylandCompositor *wayland_compositor,
++                      gboolean               blocked)
++{
++  ClutterStage *stage = stage_from_display (display);
++  MetaWaylandSeat *seat = wayland_compositor->seat;
++  MetaWindowActor *picked_actor;
++  MetaWindow *shown, *picked = NULL, *focus = NULL, *target;
++  MetaWaylandSurface *focus_surface;
++  MetaWindowDrag *window_drag;
++  ClutterActor *grab_actor;
++  GString *s;
++  int64_t now_us;
++  float x, y;
++
++  if (!meta_prefs_get_per_monitor_workspaces ())
++    return;
++
++  clutter_event_get_coords (event, &x, &y);
++  shown = shown_window_at (display, x, y);
++
++  picked_actor = event_actor ? meta_window_actor_from_actor (event_actor) : NULL;
++  if (picked_actor)
++    picked = meta_window_actor_get_meta_window (picked_actor);
++
++  focus_surface = meta_wayland_pointer_get_focus_surface (seat->pointer);
++  if (focus_surface)
++    focus = meta_wayland_surface_get_toplevel_window (focus_surface);
++
++  /* A click on the shell or the background is not ours to judge. */
++  target = shown ? shown : picked;
++  if (!target)
++    return;
++
++  now_us = g_get_monotonic_time ();
++
++  if (!blocked && picked == target && focus == target)
++    {
++      if (click_drop.reported && click_drop.window == target)
++        g_message ("pmw-click: clicks reach %s again after %d dropped",
++                   click_drop.desc, click_drop.count);
++      click_drop_reset ();
++      return;
++    }
++
++  if (click_drop.window != target ||
++      now_us - click_drop.last_us > CLICK_DROP_GAP_US)
++    {
++      click_drop_reset ();
++      click_drop.window = target;
++      click_drop.desc = g_strdup (target->desc);
++    }
++  click_drop.count++;
++  click_drop.last_us = now_us;
++
++  if (click_drop.count != CLICK_DROP_REPORT_AFTER)
++    return;
++  click_drop.reported = TRUE;
++
++  s = g_string_new (NULL);
++  g_string_append_printf (s, "pmw-click: %d clicks in a row at %.0f,%.0f did not reach ",
++                          click_drop.count, x, y);
++  append_window (s, target);
++  g_string_append_printf (s, " alive=%d", meta_window_get_alive (target));
++  append_input_region (s, target, x, y);
++  meta_window_foreach_transient (target, append_modal_transient, s);
++
++  g_string_append (s, "; picked=");
++  if (picked)
++    append_window (s, picked);
++  else
++    append_actor (s, event_actor);
++
++  g_string_append (s, "; pointer-focus=");
++  if (focus)
++    append_window (s, focus);
++  else
++    g_string_append (s, focus_surface ? "surface without window" : "none");
++
++  grab_actor = clutter_stage_get_grab_actor (stage);
++  g_string_append (s, "; grab=");
++  append_actor (s, grab_actor);
++
++  window_drag = meta_compositor_get_current_window_drag (display->compositor);
++  g_string_append_printf (s, "; window-drag=%s",
++                          window_drag ?
++                          meta_window_drag_get_window (window_drag)->desc : "none");
++  g_string_append_printf (s, "; wayland-grab=%s",
++                          meta_wayland_input_is_current_handler (seat->input_handler,
++                                                                 seat->default_handler) ?
++                          "none" : "active");
++  if (blocked)
++    g_string_append (s, "; not passed to Wayland");
++
++  g_message ("%s", s->str);
++  g_string_free (s, TRUE);
++}
++
+ static void
+ handle_idletime_for_event (MetaDisplay        *display,
+                            const ClutterEvent *event)
+@@ -295,7 +569,12 @@ meta_display_handle_event (MetaDisplay        *display,
+     return CLUTTER_EVENT_PROPAGATE;
+ 
+   if (stage_has_grab (display))
+-    return CLUTTER_EVENT_PROPAGATE;
++    {
++      if (event_type == CLUTTER_BUTTON_PRESS)
++        check_click_delivery (display, event, event_actor,
++                              wayland_compositor, TRUE);
++      return CLUTTER_EVENT_PROPAGATE;
++    }
+ 
+   if (window)
+     {
+@@ -308,7 +587,12 @@ meta_display_handle_event (MetaDisplay        *display,
+        */
+       if (window->close_dialog &&
+           meta_close_dialog_is_visible (window->close_dialog))
+-        return CLUTTER_EVENT_PROPAGATE;
++        {
++          if (event_type == CLUTTER_BUTTON_PRESS)
++            check_click_delivery (display, event, event_actor,
++                                  wayland_compositor, TRUE);
++          return CLUTTER_EVENT_PROPAGATE;
++        }
+     }
+ 
+   time_ms = clutter_event_get_time (event);
+@@ -317,8 +601,16 @@ meta_display_handle_event (MetaDisplay        *display,
+     meta_window_check_alive_on_event (window, time_ms);
+ 
+   if (meta_wayland_compositor_handle_event (wayland_compositor, event))
+-    return CLUTTER_EVENT_STOP;
++    {
++      if (event_type == CLUTTER_BUTTON_PRESS)
++        check_click_delivery (display, event, event_actor,
++                              wayland_compositor, FALSE);
++      return CLUTTER_EVENT_STOP;
++    }
+ 
++  if (event_type == CLUTTER_BUTTON_PRESS)
++    check_click_delivery (display, event, event_actor,
++                          wayland_compositor, FALSE);
+   return CLUTTER_EVENT_PROPAGATE;
+ }
+ 

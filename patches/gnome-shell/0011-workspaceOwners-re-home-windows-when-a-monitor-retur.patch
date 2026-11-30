@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
 Date: Sat, 21 Nov 2026 18:41:58 -0700
-Subject: [PATCH 11/11] workspaceOwners: re-home windows when a monitor returns
+Subject: [PATCH 11/12] workspaceOwners: re-home windows when a monitor returns
  to a taken-over workspace
 
 A monitor back from sleep shows its workspace again, which its

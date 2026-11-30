@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
 Date: Wed, 18 Nov 2026 17:14:55 -0700
-Subject: [PATCH 04/10] workspace-manager: refuse to map a monitor to an
+Subject: [PATCH 04/13] workspace-manager: refuse to map a monitor to an
  unmanaged workspace
 
 Stale JS handles to workspaces already removed by dynamic workspaces

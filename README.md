@@ -47,10 +47,16 @@ its own. To go back to one shared list that every monitor picks from, set
 - Target: Fedora 45 with mutter / gnome-shell **51.1**, Wayland.
 - Used daily on two 4K monitors at scale 2.
 - `tests/run-nested-check.sh` starts a throwaway **headless** shell with two virtual monitors and
-  real windows, then drives it with a virtual keyboard and pointer. Two suites: `owned` (default:
+  real windows, then drives it with a virtual keyboard and pointer. Suites: `owned` (default:
   per-monitor lists, the overview, indicators, self-healing, modal dialogs on the secondary
-  monitor) and `shared` (one shared list: switching,
-  visibility, dynamic workspaces, window activation, cross-monitor moves, overview, popup). It is isolated from your session (own D-Bus bus, own dconf database, nothing on screen).
+  monitor), `shared` (one shared list: switching,
+  visibility, dynamic workspaces, window activation, cross-monitor moves, overview, popup) and
+  `diag` (the Super+Shift+F12 dump, see Troubleshooting) and `suspend` (no window on screen is left
+  suspended after workspace switches, focus changes, the overview, maximize or minimize; with
+  `MUTTER_NO_CLIENT_SUSPEND=1` apps are never told they are suspended) and `clicks` (clicks that
+  miss the window shown under the pointer are logged with the reason) and `stack` (a focused window
+  carried to the other monitor lands on top of that monitor's windows). `chrome` is an opt-in
+  experiment with a real Chrome window (throwaway profile, `PMW_KEEP=1` keeps its images). It is isolated from your session (own D-Bus bus, own dconf database, nothing on screen).
 - The `owned` suite also reconfigures monitors through DisplayConfig (moves the primary, drops a
   monitor, brings it back). Not covered: touchpad swipes (no virtual touchpad), more than two monitors.
 - Shell extensions that manage workspaces themselves may not expect per-monitor workspaces.
@@ -101,6 +107,15 @@ GNOME 53) needs a port of the patches.
 - Enabled only by the environment variable `MUTTER_PER_MONITOR_WORKSPACES=1`, not by GSettings:
   dconf is shared with the stock session, whose mutter does not know such a key. In this mode
   `workspaces-only-on-primary` is forced off.
+- Stacking: there is one window stack for all monitors. Stock mutter raises a window only above
+  the windows of its own workspace (the others are hidden anyway); here the other monitors show
+  other workspaces, so a raise goes above every window, and a focused window that changes monitor
+  is raised on arrival. Otherwise a window dragged to the other monitor slid under its windows.
+- `MUTTER_NO_CLIENT_SUSPEND=1` (set by the session): mutter still tracks the suspend state of
+  hidden windows but never sends the xdg_toplevel `suspended` state. Chrome drops its window
+  content while suspended, and unfocused Chrome windows sometimes stayed transparent after being
+  shown again, until they got focus. Cost: apps in hidden windows are not told to pause (frame
+  callbacks are still throttled for them).
 
 **gnome-shell** (`patches/gnome-shell`)
 - `workspaceOwners.js` assigns every workspace an owner monitor and keeps three rules: each
@@ -111,7 +126,7 @@ GNOME 53) needs a port of the patches.
   all work per monitor.
 
 **Session** (`session/`)
-- `pmw-gnome-shell` sets the variable and starts the patched shell. Library paths are baked in as
+- `pmw-gnome-shell` sets the variables and starts the patched shell. Library paths are baked in as
   RUNPATH, so no `LD_LIBRARY_PATH` leaks into apps launched from the shell.
 - The shell runs as its own systemd user unit, `org.gnome.Shell.PMW.service`, a copy of the
   stock unit with one difference. The stock unit disables user extensions in dconf when the shell
@@ -132,6 +147,23 @@ GNOME 53) needs a port of the patches.
   `journalctl --user -b -u org.gnome.Shell.PMW`.
 - *Settings → Multitasking → Workspaces on primary display only* is ignored in this session.
   Changing it there affects only the stock session.
+- A window looks wrong (invisible but takes clicks, missing, on the wrong workspace): point at it
+  and press **Super+Shift+F12**. The shell writes `~/.cache/pmw-diag/<time>/state.json` (every
+  window: workspace, monitor, what mutter thinks is shown or hidden, focus, suspend state, what the
+  actor actually draws, quick `flags`) and, for the windows under the pointer, two images: the
+  screen there and the client's own buffer. `client-buffer-empty` with no `mutter-*` or
+  `*workspace*` flag means the app drew nothing; a `mutter-*` or `*workspace*` flag points at this
+  patch set. A summary line goes to the journal (`journalctl --user -b | grep pmw-diag`). Built-in
+  code, no Looking Glass or `unsafe_mode` needed.
+- A window is shown but ignores the mouse (no hover, no clicks, no scrolling): click it three times,
+  then `journalctl --user -b | grep pmw-click`. Mutter logs one line when three clicks in a row do
+  not reach the window drawn under the pointer, with the reason: what picking found there instead,
+  who has the pointer focus, the client's input region (`point … OUTSIDE` means the app left that
+  spot out of its own input region), a modal transient, `alive=0`, a shell grab or a window drag.
+  It logs another line when clicks reach the window again. Nothing to press, no dump to collect.
+- Windows (Chrome) transparent until focused: check that the session exports
+  `MUTTER_NO_CLIENT_SUSPEND=1` (`session/pmw-gnome-shell`); remove it there to get the stock
+  behaviour back.
 - Read and write GNOME settings with the system tools (`/usr/bin/gsettings`): a `gsettings` from
   another GLib earlier in `PATH` (e.g. Homebrew) does not talk to dconf.
 

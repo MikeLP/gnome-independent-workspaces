@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
 Date: Wed, 18 Nov 2026 17:14:55 -0700
-Subject: [PATCH 01/10] Per-monitor workspaces: port Rob-Keys patch (mutter
+Subject: [PATCH 01/13] Per-monitor workspaces: port Rob-Keys patch (mutter
  46.2) to 51.1
 
 Base: github.com/Rob-Keys/per-monitor-workspaces 0001 (itself built on

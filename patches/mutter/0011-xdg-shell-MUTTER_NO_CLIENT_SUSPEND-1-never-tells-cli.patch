@@ -1,0 +1,52 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 15:50:13 -0700
+Subject: [PATCH 11/13] xdg-shell: MUTTER_NO_CLIENT_SUSPEND=1 never tells
+ clients they are suspended
+
+Mutter still tracks the suspend state of hidden windows (frame callbacks
+stay throttled); only the xdg_toplevel "suspended" state is left out.
+Chrome drops its window content while suspended, and unfocused Chrome
+windows sometimes stayed transparent after being shown again until they
+got focus. Without the variable nothing changes.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/wayland/meta-wayland-xdg-shell.c | 17 +++++++++++++++++
+ 1 file changed, 17 insertions(+)
+
+diff --git a/src/wayland/meta-wayland-xdg-shell.c b/src/wayland/meta-wayland-xdg-shell.c
+index 1c75e9a8c..6e1dfcc80 100644
+--- a/src/wayland/meta-wayland-xdg-shell.c
++++ b/src/wayland/meta-wayland-xdg-shell.c
+@@ -696,6 +696,22 @@ on_parent_surface_unmapped (MetaWaylandSurface  *parent_surface,
+   meta_wayland_shell_surface_destroy_window (shell_surface);
+ }
+ 
++/* MUTTER_NO_CLIENT_SUSPEND=1: never tell clients they are suspended. Mutter
++ * still tracks the state itself (frame callbacks stay throttled for hidden
++ * windows); only the xdg_toplevel "suspended" state is left out. Chrome drops
++ * its window content while suspended and sometimes leaves the window
++ * transparent after it is shown again, until it gets focus. */
++static gboolean
++client_suspend_disabled (void)
++{
++  static int disabled = -1;
++
++  if (disabled < 0)
++    disabled = g_strcmp0 (g_getenv ("MUTTER_NO_CLIENT_SUSPEND"), "1") == 0;
++
++  return disabled;
++}
++
+ static void
+ add_state_value (struct wl_array         *states,
+                  enum xdg_toplevel_state  state)
+@@ -732,6 +748,7 @@ fill_states (MetaWaylandXdgToplevel         *xdg_toplevel,
+   if (meta_window_appears_focused (window))
+     add_state_value (states, XDG_TOPLEVEL_STATE_ACTIVATED);
+   if (configuration->is_suspended &&
++      !client_suspend_disabled () &&
+       wl_resource_get_version (xdg_toplevel->resource) >=
+       XDG_TOPLEVEL_STATE_SUSPENDED_SINCE_VERSION)
+     add_state_value (states, XDG_TOPLEVEL_STATE_SUSPENDED);

@@ -9,10 +9,15 @@ if [ ! -x "$PREFIX/bin/gnome-shell" ]; then
     exit 1
 fi
 
-# The only switch: read by the patched mutter (src/core/prefs.c). Nothing goes to dconf,
-# so the normal session is unaffected. Library paths are baked in as RUNPATH, so no
-# LD_LIBRARY_PATH leaks into apps launched from the shell.
+# Switches read by the patched mutter. Nothing goes to dconf, so the normal session is
+# unaffected. Library paths are baked in as RUNPATH, so no LD_LIBRARY_PATH leaks into
+# apps launched from the shell.
+#   MUTTER_PER_MONITOR_WORKSPACES  per-monitor workspaces (src/core/prefs.c)
+#   MUTTER_NO_CLIENT_SUSPEND       don't send xdg_toplevel "suspended": Chrome windows
+#                                  went transparent after being hidden, until focused
+#                                  (src/wayland/meta-wayland-xdg-shell.c)
 export MUTTER_PER_MONITOR_WORKSPACES=1
+export MUTTER_NO_CLIENT_SUSPEND=1
 
 # The patched shell should match the system GNOME; warn in the journal after a dnf update.
 built=$("$PREFIX/bin/gnome-shell" --version 2>/dev/null | awk '{print $NF}')

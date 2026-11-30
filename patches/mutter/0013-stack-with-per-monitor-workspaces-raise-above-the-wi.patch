@@ -1,0 +1,89 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 15:50:13 -0700
+Subject: [PATCH 13/13] stack: with per-monitor workspaces, raise above the
+ windows of every monitor
+
+meta_stack_raise() only raised a window above the windows of its own
+workspace; the windows of other workspaces are hidden, so their order
+did not matter. With per-monitor workspaces the other monitors show
+other workspaces, and their windows stayed above in the one shared
+stack: a window focused on one monitor and dragged (or moved with
+Super+Shift+arrow) to another landed under that monitor's windows.
+Raise and lower across all workspaces in that mode, and raise the
+focused window when it arrives on another monitor's workspace.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/core/stack.c  | 15 +++++++++++++--
+ src/core/window.c | 10 +++++++++-
+ 2 files changed, 22 insertions(+), 3 deletions(-)
+
+diff --git a/src/core/stack.c b/src/core/stack.c
+index 9286b6915..95c6d61ad 100644
+--- a/src/core/stack.c
++++ b/src/core/stack.c
+@@ -271,14 +271,22 @@ meta_stack_raise (MetaStack  *stack,
+   GList *l;
+   int max_stack_position = window->stack_position;
+   MetaWorkspace *workspace;
++  gboolean per_monitor;
+ 
+   meta_stack_ensure_sorted (stack);
+ 
++  /* Stock mutter raises a window only above the windows of its own workspace:
++   * windows of other workspaces are hidden, their order does not matter. With
++   * per-monitor workspaces the other monitors show other workspaces, and their
++   * windows stay above in the one shared stack. A window raised on one monitor
++   * and then carried to another (drag, Super+Shift+arrow) landed under that
++   * monitor's windows although it was focused. Raise above all of them. */
++  per_monitor = meta_prefs_get_per_monitor_workspaces ();
+   workspace = meta_window_get_workspace (window);
+   for (l = stack->sorted; l; l = l->next)
+     {
+       MetaWindow *w = (MetaWindow *) l->data;
+-      if (meta_window_located_on_workspace (w, workspace) &&
++      if ((per_monitor || meta_window_located_on_workspace (w, workspace)) &&
+           w->stack_position > max_stack_position)
+         max_stack_position = w->stack_position;
+     }
+@@ -300,14 +308,17 @@ meta_stack_lower (MetaStack  *stack,
+   GList *l;
+   int min_stack_position = window->stack_position;
+   MetaWorkspace *workspace;
++  gboolean per_monitor;
+ 
+   meta_stack_ensure_sorted (stack);
+ 
++  /* Per-monitor workspaces: below all windows, see meta_stack_raise(). */
++  per_monitor = meta_prefs_get_per_monitor_workspaces ();
+   workspace = meta_window_get_workspace (window);
+   for (l = stack->sorted; l; l = l->next)
+     {
+       MetaWindow *w = (MetaWindow *) l->data;
+-      if (meta_window_located_on_workspace (w, workspace) &&
++      if ((per_monitor || meta_window_located_on_workspace (w, workspace)) &&
+           w->stack_position < min_stack_position)
+         min_stack_position = w->stack_position;
+     }
+diff --git a/src/core/window.c b/src/core/window.c
+index 8f24701fa..e64bcb49e 100644
+--- a/src/core/window.c
++++ b/src/core/window.c
+@@ -4343,7 +4343,15 @@ meta_window_update_monitor (MetaWindow                   *window,
+                                                                      window->monitor);
+ 
+           if (monitor_workspace && monitor_workspace != window->workspace)
+-            meta_window_change_workspace (window, monitor_workspace);
++            {
++              meta_window_change_workspace (window, monitor_workspace);
++
++              /* The focused window arrives on top of the windows already
++               * there, also when it got focus without being raised. */
++              if (window == window->display->focus_window &&
++                  !window->override_redirect)
++                meta_window_raise (window);
++            }
+         }
+ 
+       meta_window_main_monitor_changed (window, old);

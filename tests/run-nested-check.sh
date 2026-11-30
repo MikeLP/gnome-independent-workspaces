@@ -5,11 +5,15 @@
 #   tests/run-nested-check.sh            both suites
 #   tests/run-nested-check.sh owned      per-monitor workspace ownership (default mode)
 #   tests/run-nested-check.sh shared     one shared workspace list (PMW_SHARED_WORKSPACES=1)
+#   tests/run-nested-check.sh diag       the Super+Shift+F12 window-state dump (pmwDiag.js)
+#   tests/run-nested-check.sh suspend    no window on screen stays suspended (stops rendering)
+#   tests/run-nested-check.sh clicks     clicks that miss their window are logged ("pmw-click")
+#   tests/run-nested-check.sh stack      a focused window carried to the other monitor lands on top
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 export PMW_PREFIX=${PMW_PREFIX:-$HOME/.local/opt/pmw/usr}
 SUITES=${1:-all}
-[ "$SUITES" = all ] && SUITES="owned shared"
+[ "$SUITES" = all ] && SUITES="owned shared diag suspend clicks stack"
 
 run_suite() {
     local suite=$1 shared=""
@@ -20,16 +24,18 @@ run_suite() {
     /usr/bin/dbus-run-session -- env -u DISPLAY -u WAYLAND_DISPLAY \
         DCONF_PROFILE="$tmp/dconf-profile" \
         MUTTER_PER_MONITOR_WORKSPACES=1 \
+        MUTTER_NO_CLIENT_SUSPEND="${MUTTER_NO_CLIENT_SUSPEND-1}" \
         PMW_SHARED_WORKSPACES="$shared" \
+        PMW_DIAG_DIR="$tmp/diag" \
         XDG_SESSION_TYPE=wayland \
-        timeout 150 "$PMW_PREFIX/bin/gnome-shell" \
+        timeout 180 "$PMW_PREFIX/bin/gnome-shell" \
             --headless --wayland --no-x11 --wayland-display="pmw-test-$suite" \
             --virtual-monitor 1280x720 --virtual-monitor 1280x720 \
             --automation-script="$HERE/nested-check-$suite.js" > "$tmp/log" 2>&1
     rm -rf "$HOME/.config/dconf/pmw_test"
-    grep -E '^(ok |FAIL)|JS ERROR|Script failed' "$tmp/log" | sed "s/^/[$suite] /"
+    grep -E '^(ok |FAIL|BAD|NOTE|DEBUG|PROBE|INFO|RESULT_DIR|  )|JS ERROR|Script failed' "$tmp/log" | sed "s/^/[$suite] /"
     if grep -q PMW_NESTED_CHECK_PASS "$tmp/log"; then
-        echo "[$suite] RESULT: PASS"; rm -rf "$tmp"; return 0
+        echo "[$suite] RESULT: PASS"; [ -n "${PMW_KEEP:-}" ] || rm -rf "$tmp"; return 0
     fi
     echo "[$suite] RESULT: FAIL (log: $tmp/log)"; tail -15 "$tmp/log"; return 1
 }

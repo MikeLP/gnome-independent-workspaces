@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
 Date: Wed, 18 Nov 2026 19:50:02 -0700
-Subject: [PATCH 07/11] Per-monitor workspace ownership: each monitor has its
+Subject: [PATCH 07/12] Per-monitor workspace ownership: each monitor has its
  own list (macOS-like)
 
 New workspaceOwners.js: every workspace has an owner monitor (mutter's

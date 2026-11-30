@@ -19,11 +19,26 @@ fi
 export MUTTER_PER_MONITOR_WORKSPACES=1
 export MUTTER_NO_CLIENT_SUSPEND=1
 
-# The patched shell should match the system GNOME; warn in the journal after a dnf update.
+# Optional personal settings, one VAR=value per line, e.g.
+#   PMW_SHARED_WORKSPACES=1       one shared workspace list instead of per-monitor ones
+#   MUTTER_DEBUG_LOST_CLICKS=1    journal line when clicks miss their window (see README)
+PMW_ENV="${XDG_CONFIG_HOME:-$HOME/.config}/pmw/env"
+if [ -r "$PMW_ENV" ]; then
+    set -a
+    # shellcheck source=/dev/null
+    . "$PMW_ENV"
+    set +a
+fi
+
+# The patched shell should match the system GNOME: same major version, ideally the same
+# release. Warn in the journal after a system update (dnf/apt) so it gets rebuilt.
 built=$("$PREFIX/bin/gnome-shell" --version 2>/dev/null | awk '{print $NF}')
-system=$(rpm -q --qf '%{VERSION}' gnome-shell 2>/dev/null)
-if [ -n "$built" ] && [ -n "$system" ] && [ "$built" != "$system" ]; then
-    echo "pmw: patched gnome-shell $built but system gnome-shell is $system; rebuild (see README)" >&2
+system=$(/usr/bin/gnome-shell --version 2>/dev/null | awk '{print $NF}')
+if [ -n "$built" ] && [ -n "$system" ] && [ "${built%%.*}" != "${system%%.*}" ]; then
+    echo "pmw: patched gnome-shell $built but system gnome-shell is $system (another major release);" \
+        "use the stock GNOME session until this is ported (see README)" >&2
+elif [ -n "$built" ] && [ -n "$system" ] && [ "$built" != "$system" ]; then
+    echo "pmw: patched gnome-shell $built, system gnome-shell $system; rebuild if anything misbehaves" >&2
 fi
 
 exec "$PREFIX/bin/gnome-shell" "$@"

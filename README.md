@@ -1,15 +1,29 @@
 # GNOME independent workspaces
 
-Separate workspaces on every monitor for GNOME 51 (Fedora 45, Wayland), like macOS Spaces:
-switch the workspace on one screen and the other screens stay where they are.
+Separate workspaces on every monitor for GNOME 51 on Wayland, like macOS Spaces: switch the
+workspace on one screen and the other screens stay where they are. Fedora 45 and Ubuntu 26.10.
 
 It ships as an **extra login session**, *GNOME (independent workspaces)*, which runs a patched
 mutter and gnome-shell installed in your home directory. The stock **GNOME** session and the
 system packages are not touched: pick the stock session at the login screen whenever you want
 upstream behaviour.
 
-> Personal project, not affiliated with GNOME. Upstream has no such mode; this is a patch set on
-> top of mutter/gnome-shell 51.1.
+> [!IMPORTANT]
+> **Built on the work of others.** This is a port and extension of
+> [Rob-Keys/per-monitor-workspaces](https://github.com/Rob-Keys/per-monitor-workspaces), the
+> GNOME 46 patch set that did the hard part: the per-monitor workspace core in mutter and the
+> per-monitor switch animation. That work in turn builds on Chris Willingham's mutter merge
+> request [!4855](https://gitlab.gnome.org/GNOME/mutter/-/merge_requests/4855), "core: Add
+> per-monitor workspace support", which introduced the per-monitor workspace API. And of course
+> on GNOME's mutter and gnome-shell themselves. Thank you. See [Credits](#credits).
+
+> [!WARNING]
+> **Use at your own risk.** These are unofficial patches to the compositor and the shell, used
+> daily by one person on one machine. Expect bugs: a window on the wrong workspace or monitor, a
+> window that stops taking clicks, or the shell crashing, which ends the session and takes you
+> back to the login screen (unsaved work in open apps can be lost). There is no warranty (see
+> [License](#license)). Not affiliated with or endorsed by GNOME, Fedora or Canonical. The stock
+> GNOME session stays installed as your way back.
 
 ## What you get
 
@@ -22,7 +36,8 @@ upstream behaviour.
 - Activating a window from Alt+Tab, the dock or a notification switches only the monitor that
   window is on.
 - A window dragged to another monitor takes the workspace that monitor shows, so it never
-  vanishes. An explicit drop on a workspace in the overview wins.
+  vanishes, and lands on top of that monitor's windows. An explicit drop on a workspace in the
+  overview wins.
 - Dynamic workspaces work as usual and never delete a workspace that some monitor is showing.
 - Monitor sleep/hotplug: each output keeps its workspace (tracked by connector). If a monitor drops
   out, its workspaces join the remaining monitor's list with their windows on them (switch there to
@@ -40,62 +55,123 @@ upstream behaviour.
 Under the hood mutter still has one global list of workspaces (so X11 apps and everything else keep
 working). gnome-shell gives every workspace an owner monitor and makes each monitor work only with
 its own. To go back to one shared list that every monitor picks from, set
-`PMW_SHARED_WORKSPACES=1` in `session/pmw-gnome-shell`.
+`PMW_SHARED_WORKSPACES=1` in `~/.config/pmw/env` (see [Settings](#settings)).
 
-## Status
+## Supported systems
 
-- Target: Fedora 45 with mutter / gnome-shell **51.1**, Wayland.
-- Used daily on two 4K monitors at scale 2.
-- `tests/run-nested-check.sh` starts a throwaway **headless** shell with two virtual monitors and
-  real windows, then drives it with a virtual keyboard and pointer. Suites: `owned` (default:
-  per-monitor lists, the overview, indicators, self-healing, modal dialogs on the secondary
-  monitor), `shared` (one shared list: switching,
-  visibility, dynamic workspaces, window activation, cross-monitor moves, overview, popup) and
-  `diag` (the Super+Shift+F12 dump, see Troubleshooting) and `suspend` (no window on screen is left
-  suspended after workspace switches, focus changes, the overview, maximize or minimize; with
-  `MUTTER_NO_CLIENT_SUSPEND=1` apps are never told they are suspended) and `clicks` (clicks that
-  miss the window shown under the pointer are logged with the reason) and `stack` (a focused window
-  carried to the other monitor lands on top of that monitor's windows). `chrome` is an opt-in
-  experiment with a real Chrome window (throwaway profile, `PMW_KEEP=1` keeps its images). It is isolated from your session (own D-Bus bus, own dconf database, nothing on screen).
-- The `owned` suite also reconfigures monitors through DisplayConfig (moves the primary, drops a
-  monitor, brings it back). Not covered: touchpad swipes (no virtual touchpad), more than two monitors.
-- Shell extensions that manage workspaces themselves may not expect per-monitor workspaces.
+| System | System GNOME | The session runs | Status |
+|---|---|---|---|
+| Fedora 45 | 51.1 | mutter/gnome-shell 51.1 + patches | used daily (two 4K monitors, scale 2) |
+| Ubuntu 26.10 | 51.0 | mutter/gnome-shell 51.1 + patches | builds, passes the headless checks; little real-world use yet |
 
-- `tests/run-visual-snapshots.sh [dir]` (and `SCALE=2` for HiDPI) saves screenshots of the key states
-  (desktop, switcher popup, overview, moving a window) from the same throwaway headless session,
-  for looking at changes by eye; it was compared against stock gnome-shell 51.1.
+Other releases are refused by `install.sh`: the patches are for GNOME 51, and the build must
+match the system's libraries. Ubuntu 26.04 LTS has GNOME 50 and is not supported.
+
+On Ubuntu the session is upstream GNOME, like Ubuntu's own vanilla "GNOME" session: the Adwaita
+shell theme instead of Yaru, and Ubuntu's built-in extensions (Ubuntu Dock, AppIndicators,
+Desktop Icons, Tiling Assistant) are not switched on automatically, because Ubuntu enables them through its own
+session mode. Turn them on in the *Extensions* app if you want them. Between 51.0 and 51.1 the
+settings schemas and D-Bus interfaces did not change, so the 51.1 session works with Ubuntu's
+51.0 system files.
 
 ## Install
 
-Requirements: Fedora 45 with GNOME 51.1, `podman`, `git`, about 3 GB for the build image, and
-`sudo` once for the login-screen entry.
+You need `git`, `podman` (rootless) and about 3 GB of disk for the build container, plus `sudo`
+once for the login-screen entry:
+
+    sudo dnf install git podman       # Fedora
+    sudo apt install git podman       # Ubuntu
+
+Then:
 
     git clone https://github.com/MikeLP/gnome-independent-workspaces.git
     cd gnome-independent-workspaces
-    scripts/fetch-sources.sh          # mutter + gnome-shell 51.1 from gitlab.gnome.org, patches applied
-    ./build.sh                        # first run builds the container image (several minutes)
-    tests/run-nested-check.sh         # optional; prints "RESULT: PASS"
-    session/install-user-session.sh   # per-user session files, no root
-    sudo install -m 644 session/gnome-pmw.desktop /usr/share/wayland-sessions/gnome-pmw.desktop
+    ./install.sh            # or ./install.sh --test to run the headless checks first
+
+`install.sh` checks the system, clones mutter and gnome-shell 51.1 from gitlab.gnome.org and
+applies `patches/`, builds them in a rootless container (`Containerfile.<distro>`, the first run
+takes several minutes), installs the per-user session files and, with `sudo`, the login-screen
+entry. **Keep this directory**: the session starts `session/pmw-gnome-shell` from it.
 
 Log out, click your user name, then the gear icon (bottom right), and choose
 **GNOME (independent workspaces)**. GDM remembers the choice; switch back the same way.
 
-The build runs in a rootless container from `Containerfile`. The result goes to
-`~/.local/opt/pmw/usr` (override with `PREFIX=`). Nothing is installed system-wide except the
-`.desktop` entry above.
+### What the install changes
+
+Exactly these, all removed by `./uninstall.sh`:
+
+- `~/.local/opt/pmw/` — the patched mutter and gnome-shell (`PREFIX=` to change).
+- `~/.config/systemd/user/org.gnome.Shell.PMW.service`,
+  `~/.config/systemd/user/gnome-session@gnome-pmw.target.d/` and
+  `~/.config/gnome-session/sessions/gnome-pmw.session` — the session definition.
+- `/usr/share/wayland-sessions/gnome-pmw.desktop` — the login-screen entry (the only file
+  outside your home, installed with `sudo`).
+- The build container image `localhost/gnome-independent-workspaces-build:<distro>` and the
+  build directories under `src/`.
+
+Nothing else: no system packages are replaced, and the patches write no settings. Your GNOME
+settings (dconf) are shared between the two sessions, exactly as when you switch between any two
+GNOME sessions.
+
+## Uninstall
+
+From the **stock** GNOME session (the script refuses to run inside the session it removes):
+
+    ./uninstall.sh                # everything listed above, then delete this directory
+    ./uninstall.sh --keep-images  # same, but keep the build container for a faster reinstall
+    ./uninstall.sh --keep-build   # only the session files and the login-screen entry
+
+It also resets the session GDM remembers for you, and removes `~/.cache/pmw-diag` (diagnostic
+dumps) and `~/.config/pmw` (your settings for this session).
 
 ## Keeping up with GNOME updates
 
-The patched session should match the system's mutter/gnome-shell version. When `dnf` brings a new
-51.x point release, the launcher logs a warning and you should rebuild:
+The patched session should match the system's GNOME release. After a system update brings a new
+51.x point release, the launcher logs a warning (`journalctl --user -b -u org.gnome.Shell.PMW`);
+rebuild with the current patches:
 
+    git pull
     rm -rf src
-    GNOME_VERSION=51.2 scripts/fetch-sources.sh   # if a patch no longer applies, it needs a rebase
-    ./build.sh clean && tests/run-nested-check.sh
+    GNOME_VERSION=51.2 ./install.sh   # if a patch no longer applies, it needs a rebase
 
-Until then, use the stock GNOME session if anything misbehaves. A new major GNOME (Fedora 47,
-GNOME 53) needs a port of the patches.
+Until then, use the stock GNOME session if anything misbehaves. A new major GNOME (GNOME 52 in Fedora 46
+and Ubuntu 27.04) needs a port of the patches.
+
+## Settings
+
+`~/.config/pmw/env`, one `VAR=value` per line, read when the session starts (create it if you
+need it; nothing is required):
+
+- `PMW_SHARED_WORKSPACES=1` — one shared workspace list that every monitor picks from, instead
+  of a list per monitor.
+- `MUTTER_DEBUG_LOST_CLICKS=1` — a debugging aid, see [Troubleshooting](#troubleshooting).
+- `MUTTER_NO_CLIENT_SUSPEND=0` — tell apps in hidden windows that they are suspended, as stock
+  GNOME does (see How it works).
+
+## Status and tests
+
+`tests/run-nested-check.sh` starts a throwaway **headless** shell with two virtual monitors and
+real windows, then drives it with a virtual keyboard and pointer. It is isolated from your session
+(own D-Bus bus, own dconf database, nothing on screen). Suites:
+
+- `owned` — per-monitor lists, the overview, indicators, self-healing, modal dialogs on the
+  secondary monitor, monitor reconfiguration through DisplayConfig (moving the primary, dropping
+  a monitor, bringing it back).
+- `shared` — one shared list: switching, visibility, dynamic workspaces, window activation,
+  cross-monitor moves, overview, popup.
+- `diag` — the Super+Shift+F12 dump.
+- `suspend` — no window on screen is left suspended after workspace switches, focus changes, the
+  overview, maximize or minimize; apps are never told they are suspended.
+- `clicks` — the lost-clicks debugging log.
+- `stack` — a focused window carried to the other monitor lands on top of its windows.
+- `chrome` (opt-in, needs Google Chrome) — a real Chrome window across suspend and resume.
+
+Not covered: touchpad swipes (no virtual touchpad), more than two monitors. Shell extensions that
+manage workspaces themselves may not expect per-monitor workspaces.
+
+`tests/run-visual-snapshots.sh [dir]` (and `SCALE=2` for HiDPI) saves screenshots of the key
+states (desktop, switcher popup, overview, moving a window) from the same throwaway session, for
+looking at changes by eye.
 
 ## How it works
 
@@ -110,12 +186,13 @@ GNOME 53) needs a port of the patches.
 - Stacking: there is one window stack for all monitors. Stock mutter raises a window only above
   the windows of its own workspace (the others are hidden anyway); here the other monitors show
   other workspaces, so a raise goes above every window, and a focused window that changes monitor
-  is raised on arrival. Otherwise a window dragged to the other monitor slid under its windows.
+  is raised on arrival.
 - `MUTTER_NO_CLIENT_SUSPEND=1` (set by the session): mutter still tracks the suspend state of
   hidden windows but never sends the xdg_toplevel `suspended` state. Chrome drops its window
   content while suspended, and unfocused Chrome windows sometimes stayed transparent after being
   shown again, until they got focus. Cost: apps in hidden windows are not told to pause (frame
   callbacks are still throttled for them).
+- `MUTTER_DEBUG_LOST_CLICKS=1` (off by default): the lost-clicks log, see Troubleshooting.
 
 **gnome-shell** (`patches/gnome-shell`)
 - `workspaceOwners.js` assigns every workspace an owner monitor and keeps three rules: each
@@ -124,22 +201,17 @@ GNOME 53) needs a port of the patches.
 - Dynamic-workspace tracking, keybindings and scrolling, the overview (one scroll position per
   monitor), thumbnails, the top-bar indicator, the secondary-monitor bar and the switcher popup
   all work per monitor.
+- `pmwDiag.js`: the Super+Shift+F12 diagnostic dump.
 
 **Session** (`session/`)
-- `pmw-gnome-shell` sets the variables and starts the patched shell. Library paths are baked in as
-  RUNPATH, so no `LD_LIBRARY_PATH` leaks into apps launched from the shell.
+- `pmw-gnome-shell` sets the variables, reads `~/.config/pmw/env` and starts the patched shell.
+  Library paths are baked in as RUNPATH, so no `LD_LIBRARY_PATH` leaks into apps launched from
+  the shell.
 - The shell runs as its own systemd user unit, `org.gnome.Shell.PMW.service`, a copy of the
-  stock unit with one difference. The stock unit disables user extensions in dconf when the shell
+  stock unit with one difference: the stock unit disables user extensions in dconf when the shell
   crashes, which would also affect the stock session.
 - `gnome-session --session gnome-pmw` pulls that unit in through a drop-in for
   `gnome-session@gnome-pmw.target`.
-
-## Uninstall
-
-    session/install-user-session.sh uninstall
-    sudo rm /usr/share/wayland-sessions/gnome-pmw.desktop
-    rm -rf ~/.local/opt/pmw
-    podman rmi localhost/gnome-independent-workspaces-build:f45
 
 ## Troubleshooting
 
@@ -148,34 +220,41 @@ GNOME 53) needs a port of the patches.
 - *Settings → Multitasking → Workspaces on primary display only* is ignored in this session.
   Changing it there affects only the stock session.
 - A window looks wrong (invisible but takes clicks, missing, on the wrong workspace): point at it
-  and press **Super+Shift+F12**. The shell writes `~/.cache/pmw-diag/<time>/state.json` (every
-  window: workspace, monitor, what mutter thinks is shown or hidden, focus, suspend state, what the
-  actor actually draws, quick `flags`) and, for the windows under the pointer, two images: the
-  screen there and the client's own buffer. `client-buffer-empty` with no `mutter-*` or
-  `*workspace*` flag means the app drew nothing; a `mutter-*` or `*workspace*` flag points at this
-  patch set. A summary line goes to the journal (`journalctl --user -b | grep pmw-diag`). Built-in
-  code, no Looking Glass or `unsafe_mode` needed.
-- A window is shown but ignores the mouse (no hover, no clicks, no scrolling): click it three times,
-  then `journalctl --user -b | grep pmw-click`. Mutter logs one line when three clicks in a row do
-  not reach the window drawn under the pointer, with the reason: what picking found there instead,
-  who has the pointer focus, the client's input region (`point … OUTSIDE` means the app left that
-  spot out of its own input region), a modal transient, `alive=0`, a shell grab or a window drag.
-  It logs another line when clicks reach the window again. Nothing to press, no dump to collect.
+  and press **Super+Shift+F12** (on keyboards where F12 is a media key, with Fn). The shell writes
+  `~/.cache/pmw-diag/<time>/state.json` (every window: workspace, monitor, what mutter thinks is
+  shown or hidden, focus, suspend state, what the actor actually draws, quick `flags`) and, for
+  the windows under the pointer, two images: the screen there and the client's own buffer.
+  `client-buffer-empty` with no `mutter-*` or `*workspace*` flag means the app drew nothing; a
+  `mutter-*` or `*workspace*` flag points at this patch set. A summary line goes to the journal
+  (`journalctl --user -b | grep pmw-diag`). The images show your windows: look before sharing.
+- A window is shown but ignores the mouse (no hover, no clicks, no scrolling): put
+  `MUTTER_DEBUG_LOST_CLICKS=1` in `~/.config/pmw/env`, log in again, and when it happens click the
+  window three times, then `journalctl --user -b | grep pmw-click`. Mutter logs one line when
+  three clicks in a row do not reach the window drawn under the pointer, with the reason: what
+  picking found there instead, who has the pointer focus, the client's input region
+  (`point … OUTSIDE` means the app left that spot out of its own input region), a modal
+  transient, `alive=0`, a shell grab or a window drag; and another line when clicks reach the
+  window again. No line at all means the clicks did reach the app.
 - Windows (Chrome) transparent until focused: check that the session exports
-  `MUTTER_NO_CLIENT_SUSPEND=1` (`session/pmw-gnome-shell`); remove it there to get the stock
-  behaviour back.
+  `MUTTER_NO_CLIENT_SUSPEND=1` (`session/pmw-gnome-shell`).
 - Read and write GNOME settings with the system tools (`/usr/bin/gsettings`): a `gsettings` from
   another GLib earlier in `PATH` (e.g. Homebrew) does not talk to dconf.
+
+Bug reports are welcome as GitHub issues: the system and GNOME version, what you did, and the
+journal lines above. Check dumps and screenshots for anything private before attaching them.
 
 ## Credits
 
 - [Rob-Keys/per-monitor-workspaces](https://github.com/Rob-Keys/per-monitor-workspaces) (GPL-2.0):
   the GNOME 46 patch set this port started from, including the mutter core and the per-monitor
   swipe animation.
-- mutter merge request !4855, "core: Add per-monitor workspace support" by Chris Willingham
-  (draft): the original per-monitor workspace API.
-- GNOME mutter and gnome-shell.
+- Chris Willingham, mutter merge request
+  [!4855](https://gitlab.gnome.org/GNOME/mutter/-/merge_requests/4855), "core: Add per-monitor
+  workspace support" (draft): the original per-monitor workspace API.
+- The GNOME [mutter](https://gitlab.gnome.org/GNOME/mutter) and
+  [gnome-shell](https://gitlab.gnome.org/GNOME/gnome-shell) developers.
 
 ## License
 
-GPL-2.0-or-later, like the mutter and gnome-shell code the patches modify. See `LICENSE`.
+GPL-2.0-or-later, like the mutter and gnome-shell code the patches modify. See `LICENSE`. As the
+license says, this comes with **no warranty**.

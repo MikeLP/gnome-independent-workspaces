@@ -80,9 +80,16 @@ export async function run() {
         Gio.Subprocess.new(['gjs', '-m', `${HERE}/client.js`, title], Gio.SubprocessFlags.NONE);
     const a = await waitFor(() => windowByTitle('own-A'), 'window A');
     const b = await waitFor(() => windowByTitle('own-B'), 'window B');
-    a.move_to_monitor(pri);
-    b.move_to_monitor(sec);
-    await waitFor(() => a.get_monitor() === pri && b.get_monitor() === sec, 'windows on their monitors');
+    // Move only once they are shown: a move before the first map is undone by the initial
+    // placement. Repeat until it sticks.
+    await waitFor(() => [a, b].every(w => w.get_compositor_private()?.visible), 'A and B shown');
+    await waitFor(() => {
+        if (a.get_monitor() !== pri)
+            a.move_to_monitor(pri);
+        if (b.get_monitor() !== sec)
+            b.move_to_monitor(sec);
+        return a.get_monitor() === pri && b.get_monitor() === sec;
+    }, 'windows on their monitors');
     await settle();
     check(owners.ownerOf(a.get_workspace()) === pri && owners.ownerOf(b.get_workspace()) === sec,
         `A sits on a primary-owned workspace, B on a secondary-owned one (${state()})`);

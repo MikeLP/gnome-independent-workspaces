@@ -21,18 +21,27 @@ run_suite() {
     local tmp
     tmp=$(mktemp -d)
     printf 'user-db:pmw_test\n' > "$tmp/dconf-profile"
+    # XDG_CURRENT_DESKTOP=GNOME: the GNOME defaults (dynamic workspaces) come from a
+    # desktop-specific schema override. GIO_USE_VFS=local: without a working GVfs daemon on
+    # the private bus (containers, minimal systems) every GTK test window waits for its timeout.
+    # XDG_*_HOME in the throwaway directory: nothing the test session writes (dconf, caches,
+    # ibus, evolution) lands in your home, and your own extensions are not loaded.
     /usr/bin/dbus-run-session -- env -u DISPLAY -u WAYLAND_DISPLAY \
         DCONF_PROFILE="$tmp/dconf-profile" \
         MUTTER_PER_MONITOR_WORKSPACES=1 \
         MUTTER_NO_CLIENT_SUSPEND="${MUTTER_NO_CLIENT_SUSPEND-1}" \
+        MUTTER_DEBUG_LOST_CLICKS=1 \
         PMW_SHARED_WORKSPACES="$shared" \
         PMW_DIAG_DIR="$tmp/diag" \
         XDG_SESSION_TYPE=wayland \
+        XDG_CURRENT_DESKTOP=GNOME \
+        GIO_USE_VFS=local \
+        XDG_CONFIG_HOME="$tmp/config" XDG_CACHE_HOME="$tmp/cache" \
+        XDG_DATA_HOME="$tmp/data" XDG_STATE_HOME="$tmp/state" \
         timeout 180 "$PMW_PREFIX/bin/gnome-shell" \
             --headless --wayland --no-x11 --wayland-display="pmw-test-$suite" \
             --virtual-monitor 1280x720 --virtual-monitor 1280x720 \
             --automation-script="$HERE/nested-check-$suite.js" > "$tmp/log" 2>&1
-    rm -rf "$HOME/.config/dconf/pmw_test"
     grep -E '^(ok |FAIL|BAD|NOTE|DEBUG|PROBE|INFO|RESULT_DIR|  )|JS ERROR|Script failed' "$tmp/log" | sed "s/^/[$suite] /"
     if grep -q PMW_NESTED_CHECK_PASS "$tmp/log"; then
         echo "[$suite] RESULT: PASS"; [ -n "${PMW_KEEP:-}" ] || rm -rf "$tmp"; return 0

@@ -1,12 +1,13 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 15:50:13 -0700
-Subject: [PATCH 12/13] events: log clicks that do not reach the window under
- the pointer
+Subject: [PATCH 12/13] events: MUTTER_DEBUG_LOST_CLICKS=1 logs clicks that
+ miss their window
 
-With per-monitor workspaces, write one journal line ("pmw-click") when
-three presses in a row do not reach the window drawn under the pointer,
-and one more when clicks reach it again. A window that looks normal but
+A debugging aid, off by default; behaviour does not change either way.
+With the variable set, write one journal line ("pmw-click") when three
+presses in a row do not reach the window drawn under the pointer, and
+one more when clicks reach it again. A window that looks normal but
 ignores the mouse can have several causes that look alike from outside:
 an invisible actor on top, a client input region that leaves the point
 out, a modal transient, a window marked not alive, a shell grab or a
@@ -20,8 +21,8 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  src/compositor/meta-surface-actor.c |  11 +
  src/compositor/meta-surface-actor.h |   1 +
- src/core/events.c                   | 298 +++++++++++++++++++++++++++-
- 3 files changed, 307 insertions(+), 3 deletions(-)
+ src/core/events.c                   | 308 +++++++++++++++++++++++++++-
+ 3 files changed, 317 insertions(+), 3 deletions(-)
 
 diff --git a/src/compositor/meta-surface-actor.c b/src/compositor/meta-surface-actor.c
 index 472be8596..35d4177d4 100644
@@ -58,10 +59,10 @@ index 9dce86158..0bf19413b 100644
                                             MtkRegion        *region);
  
 diff --git a/src/core/events.c b/src/core/events.c
-index b2e89dd49..9a30a90eb 100644
+index b2e89dd49..485b19a68 100644
 --- a/src/core/events.c
 +++ b/src/core/events.c
-@@ -29,11 +29,17 @@
+@@ -29,11 +29,16 @@
  #include "backends/meta-dnd-private.h"
  #include "backends/meta-idle-manager.h"
  #include "compositor/compositor-private.h"
@@ -72,24 +73,24 @@ index b2e89dd49..9a30a90eb 100644
  #include "core/window-private.h"
  #include "meta/meta-backend.h"
 +#include "meta/meta-workspace-manager.h"
-+#include "meta/prefs.h"
 +#include "meta/workspace.h"
  #include "wayland/meta-wayland-private.h"
 +#include "wayland/meta-wayland-surface-private.h"
  
  #include "backends/native/meta-backend-native.h"
  
-@@ -89,6 +95,274 @@ get_window_for_event (MetaDisplay        *display,
+@@ -89,6 +94,285 @@ get_window_for_event (MetaDisplay        *display,
      return NULL;
  }
  
-+/* Per-monitor workspaces: notice clicks that do not reach the window shown
-+ * under the pointer, and write why to the journal (grep "pmw-click"). Such a
-+ * window looks normal but ignores the mouse, and from the outside the causes
-+ * look alike: an invisible actor on top, a client input region that leaves the
-+ * point out, a modal transient, a window marked not alive, or a stuck grab or
-+ * drag. One line per episode, after CLICK_DROP_REPORT_AFTER presses in a row
-+ * on the same window; one more line when clicks reach it again. */
++/* Debugging aid, off unless MUTTER_DEBUG_LOST_CLICKS=1: notice clicks that do
++ * not reach the window shown under the pointer, and write why to the journal
++ * (grep "pmw-click"). Such a window looks normal but ignores the mouse, and
++ * from the outside the causes look alike: an invisible actor on top, a client
++ * input region that leaves the point out, a modal transient, a window marked
++ * not alive, or a stuck grab or drag. One line per episode, after
++ * CLICK_DROP_REPORT_AFTER presses in a row on the same window; one more line
++ * when clicks reach it again. Behaviour does not change either way. */
 +#define CLICK_DROP_REPORT_AFTER 3
 +#define CLICK_DROP_GAP_US (10 * G_USEC_PER_SEC)
 +
@@ -101,6 +102,16 @@ index b2e89dd49..9a30a90eb 100644
 +  int64_t last_us;
 +  gboolean reported;
 +} click_drop;
++
++static gboolean
++lost_clicks_debug_enabled (void)
++{
++  static int enabled = -1;
++
++  if (enabled < 0)
++    enabled = g_strcmp0 (g_getenv ("MUTTER_DEBUG_LOST_CLICKS"), "1") == 0;
++  return enabled;
++}
 +
 +static void
 +click_drop_reset (void)
@@ -268,7 +279,7 @@ index b2e89dd49..9a30a90eb 100644
 +  int64_t now_us;
 +  float x, y;
 +
-+  if (!meta_prefs_get_per_monitor_workspaces ())
++  if (!lost_clicks_debug_enabled ())
 +    return;
 +
 +  clutter_event_get_coords (event, &x, &y);
@@ -354,7 +365,7 @@ index b2e89dd49..9a30a90eb 100644
  static void
  handle_idletime_for_event (MetaDisplay        *display,
                             const ClutterEvent *event)
-@@ -295,7 +569,12 @@ meta_display_handle_event (MetaDisplay        *display,
+@@ -295,7 +579,12 @@ meta_display_handle_event (MetaDisplay        *display,
      return CLUTTER_EVENT_PROPAGATE;
  
    if (stage_has_grab (display))
@@ -368,7 +379,7 @@ index b2e89dd49..9a30a90eb 100644
  
    if (window)
      {
-@@ -308,7 +587,12 @@ meta_display_handle_event (MetaDisplay        *display,
+@@ -308,7 +597,12 @@ meta_display_handle_event (MetaDisplay        *display,
         */
        if (window->close_dialog &&
            meta_close_dialog_is_visible (window->close_dialog))
@@ -382,7 +393,7 @@ index b2e89dd49..9a30a90eb 100644
      }
  
    time_ms = clutter_event_get_time (event);
-@@ -317,8 +601,16 @@ meta_display_handle_event (MetaDisplay        *display,
+@@ -317,8 +611,16 @@ meta_display_handle_event (MetaDisplay        *display,
      meta_window_check_alive_on_event (window, time_ms);
  
    if (meta_wayland_compositor_handle_event (wayland_compositor, event))

@@ -1,13 +1,18 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
+From: Rob Keys <157063279+Rob-Keys@users.noreply.github.com>
 Date: Wed, 18 Nov 2026 17:14:55 -0700
 Subject: [PATCH 01/13] Per-monitor workspaces: port Rob-Keys patch (mutter
  46.2) to 51.1
 
-Base: github.com/Rob-Keys/per-monitor-workspaces 0001 (itself built on
-mutter MR !4855). Resolved 4 conflicts; renamed header to
-meta-logical-monitor-private.h; adapted the 51-only became_sticky_for_monitor path.
+Original work by Rob Keys, https://github.com/Rob-Keys/per-monitor-workspaces
+(0001-mutter-per-monitor-workspaces.patch, GPL-2.0), which builds on the
+per-monitor workspace support of mutter merge request !4855 (draft).
 
+Ported to mutter 51.1 by Yan Zhabin: resolved 4 conflicts; renamed the
+header to meta-logical-monitor-private.h; adapted the 51-only
+became_sticky_for_monitor path.
+
+Co-authored-by: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  data/org.gnome.mutter.gschema.xml.in      |  10 +

@@ -1,9 +1,16 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
+From: Rob Keys <157063279+Rob-Keys@users.noreply.github.com>
 Date: Wed, 18 Nov 2026 17:14:55 -0700
 Subject: [PATCH 01/12] Per-monitor workspaces: Rob-Keys workspaceAnimation
  patch on 51.1
 
+Original work by Rob Keys, https://github.com/Rob-Keys/per-monitor-workspaces
+(0002-gnome-shell-per-monitor-workspaces.patch, GPL-2.0): the switch
+animation and swipes act only on the monitor that switches.
+
+Ported to gnome-shell 51.1 by Yan Zhabin.
+
+Co-authored-by: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  js/ui/workspaceAnimation.js | 39 +++++++++++++++++++++++++++++--------

@@ -1,0 +1,11 @@
+name: Feature request
+description: An idea for the per-monitor workspaces session
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like, and why
+      description: The situation you are in and what you would expect to happen. How other desktops (macOS Spaces, KDE, ...) handle it helps too.
+    validations:
+      required: true

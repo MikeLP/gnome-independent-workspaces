@@ -1,0 +1,79 @@
+name: Bug report
+description: Something misbehaves in the "GNOME (independent workspaces)" session
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time. Two things first:
+        - Does the stock **GNOME** session (pick it at the login screen) show the same problem? Then it is not this project; please report it to GNOME or the app.
+        - Logs, `pmw-diag` dumps and screenshots can contain window titles and window contents. Look through them before attaching.
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options:
+        - Fedora 45
+        - Ubuntu 26.10
+        - Other (not supported; say which in the description)
+    validations:
+      required: true
+  - type: textarea
+    id: versions
+    attributes:
+      label: Versions
+      description: Output of these three commands (run the last one in your clone of this repository).
+      value: |
+        /usr/bin/gnome-shell --version:
+        ~/.local/opt/pmw/usr/bin/gnome-shell --version:
+        git describe --tags --always:
+    validations:
+      required: true
+  - type: dropdown
+    id: build
+    attributes:
+      label: How it was built
+      options:
+        - podman (default)
+        - docker
+        - native (--native)
+  - type: textarea
+    id: setup
+    attributes:
+      label: Monitors and GPU
+      description: How many monitors, the resolution and scale of each, which one is primary, the GPU and driver.
+      placeholder: 2 × 3840x2160 at 200%, the right one primary; AMD RX 7900, Mesa 26.2
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected instead
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a window on the left monitor
+        2. Super+PgDn on the right monitor
+        3. ...
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: |
+        `journalctl --user -b -u org.gnome.Shell.PMW --no-pager | tail -100`. For a window that ignores the mouse or looks wrong, also the `pmw-click` / `pmw-diag` lines (see Troubleshooting in the README).
+      render: text
+  - type: textarea
+    id: extensions
+    attributes:
+      label: Enabled extensions
+      description: Output of `gnome-extensions list --enabled`
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: The stock GNOME session does not have this problem
+        - label: I looked through the logs and attachments for anything private

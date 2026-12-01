@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Problems that also happen in the stock GNOME session
+    url: https://gitlab.gnome.org/GNOME/gnome-shell/-/issues
+    about: Those are GNOME's (or the app's), not this project's.

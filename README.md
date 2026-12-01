@@ -271,8 +271,15 @@ looking at changes by eye.
 - Read and write GNOME settings with the system tools (`/usr/bin/gsettings`): a `gsettings` from
   another GLib earlier in `PATH` (e.g. Homebrew) does not talk to dconf.
 
-Bug reports are welcome as GitHub issues: the system and GNOME version, what you did, and the
-journal lines above. Check dumps and screenshots for anything private before attaching them.
+Bug reports are welcome through the
+[issue form](https://github.com/MikeLP/gnome-independent-workspaces/issues/new/choose): it asks
+for the system and GNOME version, the monitor setup and the journal lines above. Check dumps and
+screenshots for anything private before attaching them.
+
+## Contributing
+
+Fixes, tests and ports to newer GNOME releases are welcome. [CONTRIBUTING.md](CONTRIBUTING.md)
+explains how the patch series is kept, how to change it and how the tests work.
 
 ## Credits
 
@@ -289,3 +296,8 @@ journal lines above. Check dumps and screenshots for anything private before att
 
 GPL-2.0-or-later, like the mutter and gnome-shell code the patches modify. See `LICENSE`. As the
 license says, this comes with **no warranty**.
+
+Two patches carry Rob Keys' work: `patches/mutter/0001-*` and `patches/gnome-shell/0001-*`, ported
+from [Rob-Keys/per-monitor-workspaces](https://github.com/Rob-Keys/per-monitor-workspaces), which
+publishes them under GPL-2.0 (its `LICENSE`). Those parts are under the terms given there; they
+modify files of mutter and gnome-shell, which are licensed GPL-2.0-or-later.

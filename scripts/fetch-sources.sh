@@ -10,8 +10,9 @@ mkdir -p "$HERE/src"
 for project in mutter gnome-shell; do
     dir="$HERE/src/$project"
     if [ -e "$dir" ]; then
-        echo "$dir already exists; remove it to fetch again" >&2
-        exit 1
+        # Kept as it is, e.g. after resolving a conflict there; remove it to fetch again.
+        echo "== $project: $dir exists, skipping"
+        continue
     fi
     echo "== $project $VERSION"
     git clone -q --depth 1 --branch "$VERSION" "https://gitlab.gnome.org/GNOME/$project.git" "$dir"

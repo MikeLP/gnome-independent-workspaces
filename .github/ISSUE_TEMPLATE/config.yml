@@ -1,5 +1,8 @@
 blank_issues_enabled: true
 contact_links:
+  - name: Questions and help
+    url: https://github.com/MikeLP/gnome-independent-workspaces/discussions/categories/q-a
+    about: How to install, configure or use it; ask in Discussions.
   - name: Problems that also happen in the stock GNOME session
     url: https://gitlab.gnome.org/GNOME/gnome-shell/-/issues
     about: Those are GNOME's (or the app's), not this project's.

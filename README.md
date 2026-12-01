@@ -271,6 +271,7 @@ looking at changes by eye.
 - Read and write GNOME settings with the system tools (`/usr/bin/gsettings`): a `gsettings` from
   another GLib earlier in `PATH` (e.g. Homebrew) does not talk to dconf.
 
+Questions and ideas: [Discussions](https://github.com/MikeLP/gnome-independent-workspaces/discussions).
 Bug reports are welcome through the
 [issue form](https://github.com/MikeLP/gnome-independent-workspaces/issues/new/choose): it asks
 for the system and GNOME version, the monitor setup and the journal lines above. Check dumps and

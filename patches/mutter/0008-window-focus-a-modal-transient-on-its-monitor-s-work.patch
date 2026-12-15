@@ -22,10 +22,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 25 insertions(+), 3 deletions(-)
 
 diff --git a/src/core/window.c b/src/core/window.c
-index f28310887..f2a1debdd 100644
+index 3a8ac933a..a04e8f6c4 100644
 --- a/src/core/window.c
 +++ b/src/core/window.c
-@@ -5209,12 +5209,34 @@ meta_window_focus (MetaWindow  *window,
+@@ -5213,12 +5213,34 @@ meta_window_focus (MetaWindow  *window,
        !modal_transient->unmanaging &&
        meta_window_transient_can_focus (modal_transient))
      {

@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Write the commits in src/mutter and src/gnome-shell back to patches/ as a git format-patch
 # series (replacing what is there). The base is the GNOME release the sources were fetched
-# at, GNOME_VERSION (default 51.1), or the first commit of a shallow clone if that tag is
+# at, GNOME_VERSION (default 51.2), or the first commit of a shallow clone if that tag is
 # missing. Commit in src/<project> first; see CONTRIBUTING.md.
 #   scripts/export-patches.sh
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")/.." && pwd)
-VERSION=${GNOME_VERSION:-51.1}
+VERSION=${GNOME_VERSION:-51.2}
 
 for project in mutter gnome-shell; do
     src="$HERE/src/$project"

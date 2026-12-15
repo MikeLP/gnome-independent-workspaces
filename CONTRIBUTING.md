@@ -14,7 +14,7 @@ wrong, see Troubleshooting in the README for the `pmw-click` log and the Super+S
 ## How the repository is laid out
 
 - `patches/mutter`, `patches/gnome-shell`: the work itself, as `git format-patch` series on top
-  of the GNOME release named in `scripts/fetch-sources.sh` (51.1). One logical change per patch.
+  of the GNOME release named in `scripts/fetch-sources.sh` (51.2). One logical change per patch.
 - `scripts/fetch-sources.sh`: clones that release into `src/<project>` and applies the series as
   commits on a branch. `src/` is not tracked.
 - `build.sh`, `scripts/build-steps.sh`, `Containerfile.<distro>`, `scripts/install-build-deps.sh`:

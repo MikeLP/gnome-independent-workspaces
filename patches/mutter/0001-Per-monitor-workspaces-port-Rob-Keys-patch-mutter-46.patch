@@ -50,7 +50,7 @@ index 40f6c2ef0..cc1d1b4c9 100644
        <default>false</default>
        <summary>Delay focus changes until the pointer stops moving</summary>
 diff --git a/meson.build b/meson.build
-index cecc3c7bc..7d4c803f9 100644
+index 082d93196..47bb6b34f 100644
 --- a/meson.build
 +++ b/meson.build
 @@ -166,6 +166,7 @@ if have_xwayland
@@ -703,7 +703,7 @@ index fe38b341c..146ae5fc5 100644
  meta_prefs_get_draggable_border_width (void)
  {
 diff --git a/src/core/window.c b/src/core/window.c
-index c8bf540f3..c30177430 100644
+index fb2e011c1..66b528c56 100644
 --- a/src/core/window.c
 +++ b/src/core/window.c
 @@ -88,6 +88,8 @@
@@ -796,7 +796,7 @@ index c8bf540f3..c30177430 100644
  }
  
  void
-@@ -5332,7 +5351,6 @@ should_be_on_all_workspaces (MetaWindow *window)
+@@ -5336,7 +5355,6 @@ should_be_on_all_workspaces (MetaWindow *window)
  void
  meta_window_on_all_workspaces_changed (MetaWindow *window)
  {
@@ -804,7 +804,7 @@ index c8bf540f3..c30177430 100644
    gboolean on_all_workspaces = should_be_on_all_workspaces (window);
    gboolean became_sticky_for_monitor;
  
-@@ -5353,7 +5371,7 @@ meta_window_on_all_workspaces_changed (MetaWindow *window)
+@@ -5357,7 +5375,7 @@ meta_window_on_all_workspaces_changed (MetaWindow *window)
      {
        /* We're coming out of the sticky state. Put the window on
         * the currently active workspace. */
@@ -813,7 +813,7 @@ index c8bf540f3..c30177430 100644
      }
  
    set_workspace_state (window, on_all_workspaces, workspace);
-@@ -5361,7 +5379,7 @@ meta_window_on_all_workspaces_changed (MetaWindow *window)
+@@ -5365,7 +5383,7 @@ meta_window_on_all_workspaces_changed (MetaWindow *window)
    if (became_sticky_for_monitor)
      {
        meta_window_make_most_recent (window,
@@ -931,7 +931,7 @@ index 9a97c3f22..208a11c60 100644
  
  int
 diff --git a/src/meson.build b/src/meson.build
-index 60970cefe..cf61b2f12 100644
+index dc198d9a7..6882b9107 100644
 --- a/src/meson.build
 +++ b/src/meson.build
 @@ -108,6 +108,7 @@ if have_xwayland

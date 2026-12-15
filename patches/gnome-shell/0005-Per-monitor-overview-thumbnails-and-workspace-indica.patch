@@ -130,7 +130,7 @@ index 87e17f3fa..ef7c79e5b 100644
      const adjustment = new St.Adjustment({actor});
  
 diff --git a/js/ui/panel.js b/js/ui/panel.js
-index 7e98d910b..40175d160 100644
+index 9be3721c7..28268cbd1 100644
 --- a/js/ui/panel.js
 +++ b/js/ui/panel.js
 @@ -137,10 +137,12 @@ const WorkspaceDot = GObject.registerClass({
@@ -260,7 +260,7 @@ index 19ad9217e..712b2d13d 100644
                  this._thumbnails.sort((a, b) => {
                      return a.metaWorkspace.index() - b.metaWorkspace.index();
 diff --git a/js/ui/workspacesView.js b/js/ui/workspacesView.js
-index 28fe183ff..fc29ffc54 100644
+index 0031edfa4..0ef19828f 100644
 --- a/js/ui/workspacesView.js
 +++ b/js/ui/workspacesView.js
 @@ -389,8 +389,7 @@ class WorkspacesView extends WorkspacesViewBase {
@@ -350,7 +350,7 @@ index 28fe183ff..fc29ffc54 100644
      _updateWorkspacesView() {
          if (this._workspacesView)
              this._workspacesView.destroy();
-@@ -968,20 +979,35 @@ export class WorkspacesDisplay extends St.Widget {
+@@ -972,20 +983,35 @@ export class WorkspacesDisplay extends St.Widget {
          }
      }
  
@@ -389,7 +389,7 @@ index 28fe183ff..fc29ffc54 100644
  
          const progress = adjustment.value / adjustment.page_size;
          const points = Array.from(
-@@ -993,29 +1019,44 @@ export class WorkspacesDisplay extends St.Widget {
+@@ -997,29 +1023,44 @@ export class WorkspacesDisplay extends St.Widget {
      }
  
      _switchWorkspaceUpdate(tracker, progress) {
@@ -439,7 +439,7 @@ index 28fe183ff..fc29ffc54 100644
      }
  
      vfunc_navigate_focus(from, direction) {
-@@ -1145,8 +1186,8 @@ export class WorkspacesDisplay extends St.Widget {
+@@ -1149,8 +1190,8 @@ export class WorkspacesDisplay extends St.Widget {
          if (!this.reactive)
              return Clutter.EVENT_PROPAGATE;
  

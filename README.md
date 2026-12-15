@@ -61,8 +61,8 @@ its own. To go back to one shared list that every monitor picks from, set
 
 | System | System GNOME | The session runs | Status |
 |---|---|---|---|
-| Fedora 45 | 51.1 | mutter/gnome-shell 51.1 + patches | used daily (two 4K monitors, scale 2) |
-| Ubuntu 26.10 | 51.0 | mutter/gnome-shell 51.1 + patches | builds, passes the headless checks; little real-world use yet |
+| Fedora 45 | 51.1–51.2 | mutter/gnome-shell 51.2 + patches | used daily (two 4K monitors, scale 2) |
+| Ubuntu 26.10 | 51.0 | mutter/gnome-shell 51.2 + patches | 51.1 built there and passed the headless checks; 51.2 not yet built there; little real-world use |
 
 Other releases are refused by `install.sh`: the patches are for GNOME 51, and the build must
 match the system's libraries. Ubuntu 26.04 LTS has GNOME 50 and is not supported.
@@ -70,8 +70,8 @@ match the system's libraries. Ubuntu 26.04 LTS has GNOME 50 and is not supported
 On Ubuntu the session is upstream GNOME, like Ubuntu's own vanilla "GNOME" session: the Adwaita
 shell theme instead of Yaru, and Ubuntu's built-in extensions (Ubuntu Dock, AppIndicators,
 Desktop Icons, Tiling Assistant) are not switched on automatically, because Ubuntu enables them through its own
-session mode. Turn them on in the *Extensions* app if you want them. Between 51.0 and 51.1 the
-settings schemas and D-Bus interfaces did not change, so the 51.1 session works with Ubuntu's
+session mode. Turn them on in the *Extensions* app if you want them. Between 51.0 and 51.2 the
+settings schemas and D-Bus interfaces did not change, so the 51.2 session works with Ubuntu's
 51.0 system files.
 
 ## Install
@@ -93,7 +93,7 @@ Then:
     cd gnome-independent-workspaces
     ./install.sh            # or ./install.sh --test to run the headless checks first
 
-`install.sh` checks the system, clones mutter and gnome-shell 51.1 from gitlab.gnome.org and
+`install.sh` checks the system, clones mutter and gnome-shell 51.2 from gitlab.gnome.org and
 applies `patches/`, builds them in a container (`Containerfile.<distro>`, the first run takes
 several minutes), installs the per-user session files and, with `sudo`, the login-screen entry.
 **Keep this directory**: the session starts `session/pmw-gnome-shell` from it.
@@ -163,7 +163,7 @@ rebuild with the current patches:
 
     git pull
     rm -rf src
-    GNOME_VERSION=51.2 ./install.sh   # if a patch no longer applies, it needs a rebase
+    GNOME_VERSION=51.3 ./install.sh   # if a patch no longer applies, it needs a rebase
 
 Until then, use the stock GNOME session if anything misbehaves. A new major GNOME (GNOME 52 in Fedora 46
 and Ubuntu 27.04) needs a port of the patches.

@@ -18,7 +18,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 41 insertions(+), 3 deletions(-)
 
 diff --git a/src/core/window.c b/src/core/window.c
-index c30177430..f28310887 100644
+index 66b528c56..3a8ac933a 100644
 --- a/src/core/window.c
 +++ b/src/core/window.c
 @@ -3976,7 +3976,6 @@ meta_window_activate_full (MetaWindow     *window,

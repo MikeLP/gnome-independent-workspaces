@@ -117,7 +117,7 @@ index ef7c79e5b..6a17a95d7 100644
      return adjustment;
  }
 diff --git a/js/ui/panel.js b/js/ui/panel.js
-index 40175d160..cf40f328f 100644
+index 28268cbd1..42747b9db 100644
 --- a/js/ui/panel.js
 +++ b/js/ui/panel.js
 @@ -11,6 +11,7 @@ import * as CtrlAltTab from './ctrlAltTab.js';

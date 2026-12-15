@@ -59,12 +59,12 @@ index 9dce86158..0bf19413b 100644
                                             MtkRegion        *region);
  
 diff --git a/src/core/events.c b/src/core/events.c
-index b2e89dd49..485b19a68 100644
+index a63469912..e37db2262 100644
 --- a/src/core/events.c
 +++ b/src/core/events.c
-@@ -29,11 +29,16 @@
- #include "backends/meta-dnd-private.h"
+@@ -30,11 +30,16 @@
  #include "backends/meta-idle-manager.h"
+ #include "backends/meta-monitor-manager-private.h"
  #include "compositor/compositor-private.h"
 +#include "compositor/meta-surface-actor.h"
  #include "compositor/meta-window-actor-private.h"
@@ -79,7 +79,7 @@ index b2e89dd49..485b19a68 100644
  
  #include "backends/native/meta-backend-native.h"
  
-@@ -89,6 +94,285 @@ get_window_for_event (MetaDisplay        *display,
+@@ -90,6 +95,285 @@ get_window_for_event (MetaDisplay        *display,
      return NULL;
  }
  
@@ -365,7 +365,7 @@ index b2e89dd49..485b19a68 100644
  static void
  handle_idletime_for_event (MetaDisplay        *display,
                             const ClutterEvent *event)
-@@ -295,7 +579,12 @@ meta_display_handle_event (MetaDisplay        *display,
+@@ -307,7 +591,12 @@ meta_display_handle_event (MetaDisplay        *display,
      return CLUTTER_EVENT_PROPAGATE;
  
    if (stage_has_grab (display))
@@ -379,7 +379,7 @@ index b2e89dd49..485b19a68 100644
  
    if (window)
      {
-@@ -308,7 +597,12 @@ meta_display_handle_event (MetaDisplay        *display,
+@@ -320,7 +609,12 @@ meta_display_handle_event (MetaDisplay        *display,
         */
        if (window->close_dialog &&
            meta_close_dialog_is_visible (window->close_dialog))
@@ -393,7 +393,7 @@ index b2e89dd49..485b19a68 100644
      }
  
    time_ms = clutter_event_get_time (event);
-@@ -317,8 +611,16 @@ meta_display_handle_event (MetaDisplay        *display,
+@@ -329,8 +623,16 @@ meta_display_handle_event (MetaDisplay        *display,
      meta_window_check_alive_on_event (window, time_ms);
  
    if (meta_wayland_compositor_handle_event (wayland_compositor, event))

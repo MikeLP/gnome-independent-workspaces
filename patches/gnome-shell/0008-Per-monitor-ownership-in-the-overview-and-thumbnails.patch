@@ -192,7 +192,7 @@ index 712b2d13d..bdfec8197 100644
              this._thumbnails.filter(t => t.state <= ThumbnailState.NORMAL);
          const workspaceManager = global.workspace_manager;
 diff --git a/js/ui/workspacesView.js b/js/ui/workspacesView.js
-index fc29ffc54..b0ae21911 100644
+index 0ef19828f..52ad052f3 100644
 --- a/js/ui/workspacesView.js
 +++ b/js/ui/workspacesView.js
 @@ -9,6 +9,7 @@ import St from 'gi://St';
@@ -348,7 +348,7 @@ index fc29ffc54..b0ae21911 100644
              : scrollAdjustment;
  
          this._thumbnails = new ThumbnailsBox(
-@@ -932,6 +956,8 @@ export class WorkspacesDisplay extends St.Widget {
+@@ -936,6 +960,8 @@ export class WorkspacesDisplay extends St.Widget {
      }
  
      _workspacesReordered() {
@@ -357,7 +357,7 @@ index fc29ffc54..b0ae21911 100644
          const workspaceManager = global.workspace_manager;
  
          this._scrollAdjustment.value =
-@@ -941,6 +967,8 @@ export class WorkspacesDisplay extends St.Widget {
+@@ -945,6 +971,8 @@ export class WorkspacesDisplay extends St.Widget {
      _activeWorkspaceChanged(_wm, _from, to, _direction) {
          if (this._gestureActive)
              return;
@@ -366,7 +366,7 @@ index fc29ffc54..b0ae21911 100644
  
          // With per-monitor workspaces 'switch-workspace' also fires for
          // switches on other monitors. The overview's shared scroll position
-@@ -1010,8 +1038,9 @@ export class WorkspacesDisplay extends St.Widget {
+@@ -1014,8 +1042,9 @@ export class WorkspacesDisplay extends St.Widget {
          }
  
          const progress = adjustment.value / adjustment.page_size;
@@ -377,7 +377,7 @@ index fc29ffc54..b0ae21911 100644
  
          tracker.confirmSwipe(distance, points, progress, Math.round(progress));
  
-@@ -1025,9 +1054,11 @@ export class WorkspacesDisplay extends St.Widget {
+@@ -1029,9 +1058,11 @@ export class WorkspacesDisplay extends St.Widget {
  
      _switchWorkspaceEnd(tracker, duration, endProgress) {
          const workspaceManager = global.workspace_manager;
@@ -391,7 +391,7 @@ index fc29ffc54..b0ae21911 100644
  
          adjustment.ease(endProgress, {
              mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
-@@ -1186,8 +1217,12 @@ export class WorkspacesDisplay extends St.Widget {
+@@ -1190,8 +1221,12 @@ export class WorkspacesDisplay extends St.Widget {
          if (!this.reactive)
              return Clutter.EVENT_PROPAGATE;
  

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Clone mutter and gnome-shell at the GNOME release the patches target and apply patches/.
 #   scripts/fetch-sources.sh            -> src/mutter, src/gnome-shell (branch "giw")
-#   GNOME_VERSION=51.2 scripts/...      try another point release (patches may need a rebase)
+#   GNOME_VERSION=51.3 scripts/...      try another point release (patches may need a rebase)
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")/.." && pwd)
-VERSION=${GNOME_VERSION:-51.1}
+VERSION=${GNOME_VERSION:-51.2}
 
 mkdir -p "$HERE/src"
 for project in mutter gnome-shell; do

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 15:50:13 -0700
-Subject: [PATCH 13/13] stack: with per-monitor workspaces, raise above the
+Subject: [PATCH 13/14] stack: with per-monitor workspaces, raise above the
  windows of every monitor
 
 meta_stack_raise() only raised a window above the windows of its own

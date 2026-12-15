@@ -2,7 +2,7 @@
 //   gjs -m client.js <title>                  one window
 //   gjs -m client.js <title> <dialog-title>   plus a modal dialog transient for it
 //   PMW_CLIENT_TRANSPARENT=1                  the window draws (almost) nothing: 1% opaque
-//   PMW_CLIENT_STATE_LOG=<file>               append "<ms> suspended=0|1" on each toplevel state change
+//   PMW_CLIENT_STATE_LOG=<file>               append "<ms> suspended=0|1 active=0|1" on each toplevel state change
 import Gdk from 'gi://Gdk?version=4.0';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -29,10 +29,13 @@ app.connect('activate', () => {
         // What the compositor told us, as the app sees it (xdg_toplevel states).
         const surface = win.get_surface();
         const log = () => {
-            const suspended = (surface.get_state() & Gdk.ToplevelState.SUSPENDED) ? 1 : 0;
+            const state = surface.get_state();
+            const suspended = (state & Gdk.ToplevelState.SUSPENDED) ? 1 : 0;
+            // FOCUSED is xdg_toplevel "activated": what Electron/Chromium treat as the active window.
+            const active = (state & Gdk.ToplevelState.FOCUSED) ? 1 : 0;
             const f = Gio.File.new_for_path(stateLog);
             const out = f.append_to(Gio.FileCreateFlags.NONE, null);
-            out.write_all(new TextEncoder().encode(`${Date.now()} suspended=${suspended}\n`), null);
+            out.write_all(new TextEncoder().encode(`${Date.now()} suspended=${suspended} active=${active}\n`), null);
             out.close(null);
         };
         surface.connect('notify::state', log);

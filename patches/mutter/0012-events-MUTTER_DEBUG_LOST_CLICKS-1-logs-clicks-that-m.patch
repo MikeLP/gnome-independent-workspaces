@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 15:50:13 -0700
-Subject: [PATCH 12/13] events: MUTTER_DEBUG_LOST_CLICKS=1 logs clicks that
+Subject: [PATCH 12/14] events: MUTTER_DEBUG_LOST_CLICKS=1 logs clicks that
  miss their window
 
 A debugging aid, off by default; behaviour does not change either way.

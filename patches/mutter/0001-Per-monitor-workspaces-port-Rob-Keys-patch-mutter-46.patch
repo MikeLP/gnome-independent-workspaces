@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Rob Keys <157063279+Rob-Keys@users.noreply.github.com>
 Date: Wed, 18 Nov 2026 17:14:55 -0700
-Subject: [PATCH 01/13] Per-monitor workspaces: port Rob-Keys patch (mutter
+Subject: [PATCH 01/14] Per-monitor workspaces: port Rob-Keys patch (mutter
  46.2) to 51.1
 
 Original work by Rob Keys, https://github.com/Rob-Keys/per-monitor-workspaces

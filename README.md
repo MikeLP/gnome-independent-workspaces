@@ -195,6 +195,8 @@ real windows, then drives it with a virtual keyboard and pointer. It is isolated
   overview, maximize or minimize; apps are never told they are suspended.
 - `clicks` — the lost-clicks debugging log.
 - `stack` — a focused window carried to the other monitor lands on top of its windows.
+- `focus` — on every monitor only the focused window looks focused and is told it is activated
+  (apps such as VS Code act as inactive, and look frozen, otherwise).
 - `chrome` (opt-in, needs Google Chrome) — a real Chrome window across suspend and resume.
 
 Not covered: touchpad swipes (no virtual touchpad), more than two monitors. Shell extensions that

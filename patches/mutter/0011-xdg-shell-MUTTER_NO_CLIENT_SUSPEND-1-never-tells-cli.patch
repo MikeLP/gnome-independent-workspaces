@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 15:50:13 -0700
-Subject: [PATCH 11/13] xdg-shell: MUTTER_NO_CLIENT_SUSPEND=1 never tells
+Subject: [PATCH 11/14] xdg-shell: MUTTER_NO_CLIENT_SUSPEND=1 never tells
  clients they are suspended
 
 Mutter still tracks the suspend state of hidden windows (frame callbacks

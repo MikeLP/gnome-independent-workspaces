@@ -9,11 +9,12 @@
 #   tests/run-nested-check.sh suspend    no window on screen stays suspended (stops rendering)
 #   tests/run-nested-check.sh clicks     clicks that miss their window are logged ("pmw-click")
 #   tests/run-nested-check.sh stack      a focused window carried to the other monitor lands on top
+#   tests/run-nested-check.sh focus      only the focused window looks focused (xdg "activated") on every monitor
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 export PMW_PREFIX=${PMW_PREFIX:-$HOME/.local/opt/pmw/usr}
 SUITES=${1:-all}
-[ "$SUITES" = all ] && SUITES="owned shared diag suspend clicks stack"
+[ "$SUITES" = all ] && SUITES="owned shared diag suspend clicks stack focus"
 
 run_suite() {
     local suite=$1 shared=""

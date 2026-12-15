@@ -1,0 +1,103 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 19:25:37 -0700
+Subject: [PATCH 14/14] window: with per-monitor workspaces, only the focused
+ window looks focused
+
+meta_window_update_appears_focused() gives a window on a workspace that
+is not on screen the look of the window that would get the focus there
+(the MRU head), and decides "not on screen" by comparing with the global
+active workspace. With per-monitor workspaces that is the primary
+monitor's workspace, so on every other monitor the rule applied to the
+windows on screen: the window that got the focus was told it is not
+activated (xdg_toplevel), while the previous one (the MRU head when the
+focus changed) stayed activated, even with the focus on another monitor.
+Electron apps such as VS Code then act as an inactive window and look
+frozen until moved to another workspace.
+
+In that mode "on screen" means shown on any monitor. Redo the look of a
+workspace's windows when a monitor starts or stops showing it, and after
+monitors change.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/core/meta-workspace-manager.c | 29 ++++++++++++++++++++++++++++-
+ src/core/window.c                 | 11 ++++++++++-
+ 2 files changed, 38 insertions(+), 2 deletions(-)
+
+diff --git a/src/core/meta-workspace-manager.c b/src/core/meta-workspace-manager.c
+index c904009ff..d1a1a9b8a 100644
+--- a/src/core/meta-workspace-manager.c
++++ b/src/core/meta-workspace-manager.c
+@@ -303,6 +303,23 @@ logical_monitor_connector (MetaLogicalMonitor *logical_monitor)
+   return monitors ? meta_monitor_get_connector (monitors->data) : NULL;
+ }
+ 
++/* Whether a window looks focused depends on its workspace being on screen
++ * (meta_window_update_appears_focused): redo it for the windows of a
++ * workspace that a monitor just started or stopped showing. */
++static void
++update_appears_focused_on (MetaWorkspace *workspace)
++{
++  GList *l;
++
++  for (l = workspace->windows; l; l = l->next)
++    {
++      MetaWindow *window = META_WINDOW (l->data);
++
++      if (!window->constructing && !window->unmanaging)
++        meta_window_update_appears_focused (window);
++    }
++}
++
+ static void
+ on_monitors_changed (MetaMonitorManager   *monitor_manager,
+                     MetaWorkspaceManager *workspace_manager)
+@@ -399,7 +416,11 @@ on_monitors_changed (MetaMonitorManager   *monitor_manager,
+   /* Update work areas after monitor configuration changes */
+   meta_workspace_manager_reload_work_areas (workspace_manager);
+   for (l = workspace_manager->workspaces; l; l = l->next)
+-    meta_workspace_queue_calc_showing (l->data);
++    {
++      meta_workspace_queue_calc_showing (l->data);
++      if (meta_prefs_get_per_monitor_workspaces ())
++        update_appears_focused_on (l->data);
++    }
+ }
+ 
+ void
+@@ -1409,6 +1430,12 @@ meta_workspace_manager_activate_workspace_for_monitor (MetaWorkspaceManager *wor
+     meta_workspace_queue_calc_showing (old_workspace);
+   meta_workspace_queue_calc_showing (workspace);
+ 
++  if (old_workspace)
++    update_appears_focused_on (old_workspace);
++  if (old_global_workspace && old_global_workspace != old_workspace)
++    update_appears_focused_on (old_global_workspace);
++  update_appears_focused_on (workspace);
++
+   /* Emit the per-monitor workspace changed signal */
+   g_signal_emit (workspace_manager,
+                 workspace_manager_signals[MONITOR_WORKSPACE_CHANGED],
+diff --git a/src/core/window.c b/src/core/window.c
+index 0aea944da..0effe17a0 100644
+--- a/src/core/window.c
++++ b/src/core/window.c
+@@ -5797,7 +5797,16 @@ meta_window_update_appears_focused (MetaWindow *window)
+   workspace_manager = window->display->workspace_manager;
+   workspace = meta_window_get_workspace (window);
+ 
+-  if (workspace && workspace != workspace_manager->active_workspace)
++  /* A window on a workspace that is not on screen keeps the look of the
++   * window that would get the focus there. With per-monitor workspaces
++   * "on screen" means shown on any monitor, not the global (primary
++   * monitor's) workspace: otherwise the focused window of another monitor
++   * was told it is not activated, while a window below it was told it is. */
++  if (workspace &&
++      (meta_prefs_get_per_monitor_workspaces ()
++       ? !meta_workspace_manager_is_workspace_active (workspace_manager,
++                                                      workspace)
++       : workspace != workspace_manager->active_workspace))
+     {
+       appears_focused =
+         window == meta_workspace_get_default_focus_window (workspace, NULL) &&

@@ -52,7 +52,7 @@ export async function run() {
     // 1. The process really runs the patched libraries, not the system ones.
     const [, maps] = GLib.file_get_contents('/proc/self/maps');
     const libs = [...new Set(new TextDecoder().decode(maps).split('\n')
-        .filter(l => /libmutter-51\.so|libshell-51\.so|libst-51\.so|libmutter-clutter-51/.test(l))
+        .filter(l => /libmutter-\d+\.so|libshell-\d+\.so|libst-\d+\.so|libmutter-clutter-\d+/.test(l))
         .map(l => l.trim().split(/\s+/).at(-1)))];
     check(libs.length >= 4 && libs.every(p => p.startsWith(PREFIX)), `${libs.length} core libraries loaded from ${PREFIX}`);
     check(Meta.prefs_get_per_monitor_workspaces() === true, 'per-monitor mode on (MUTTER_PER_MONITOR_WORKSPACES=1)');

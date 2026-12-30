@@ -1,6 +1,7 @@
 // Minimal Wayland window for the nested check:
 //   gjs -m client.js <title>                  one window
 //   gjs -m client.js <title> <dialog-title>   plus a modal dialog transient for it
+//   PMW_CLIENT_DIALOG_MODAL=0                 make that dialog non-modal, like a tool window
 //   PMW_CLIENT_TRANSPARENT=1                  the window draws (almost) nothing: 1% opaque
 //   PMW_CLIENT_STATE_LOG=<file>               append "<ms> suspended=0|1 active=0|1" on each toplevel state change
 import Gdk from 'gi://Gdk?version=4.0';
@@ -45,7 +46,8 @@ app.connect('activate', () => {
         // Once the parent is mapped, so the compositor knows it as the dialog's parent.
         GLib.timeout_add(GLib.PRIORITY_DEFAULT, 500, () => {
             new Gtk.Window({
-                application: app, title: dialogTitle, transient_for: win, modal: true,
+                application: app, title: dialogTitle, transient_for: win,
+                modal: GLib.getenv('PMW_CLIENT_DIALOG_MODAL') !== '0',
                 default_width: 200, default_height: 120,
             }).present();
             return GLib.SOURCE_REMOVE;

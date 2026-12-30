@@ -201,6 +201,14 @@ export async function run() {
     check(Math.round(secAdj.value) === local(sec) && secAdj.upper === list(sec).length,
         `sec overview scroll is in its own list (${secAdj.value}/${secAdj.upper})`);
 
+    await press(Clutter.KEY_Home);
+    await sleep(700);
+    check(local(sec) === 0 && wsOn(pri) === priBefore, `Home in the overview on sec: its first workspace (${state()})`);
+    await press(Clutter.KEY_End);
+    await sleep(700);
+    check(local(sec) === list(sec).length - 1 && wsOn(pri) === priBefore,
+        `End: its last one (${state()})`);
+
     const beforeHide = state();
     Main.overview.hide();
     await waitFor(() => !Main.overview.visible && !Main.overview.animationInProgress, 'overview hidden');

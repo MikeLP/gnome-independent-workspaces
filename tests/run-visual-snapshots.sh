@@ -11,11 +11,16 @@ mkdir -p "$OUT"
 SIZE=1280x720
 [ "${SCALE:-1}" = 2 ] && SIZE=2560x1440
 TMP=$(mktemp -d)
-trap 'rm -rf "$TMP" "$HOME/.config/dconf/pmw_test"' EXIT
+trap 'rm -rf "$TMP"' EXIT
 printf 'user-db:pmw_test\n' > "$TMP/dconf-profile"
-/usr/bin/dbus-run-session -- env -u DISPLAY -u WAYLAND_DISPLAY \
+# Set for the bus, too: it starts the services, dconf's among them (see run-nested-check.sh).
+mkdir -m 700 "$TMP/run"
+env -u DISPLAY -u WAYLAND_DISPLAY \
     DCONF_PROFILE="$TMP/dconf-profile" MUTTER_PER_MONITOR_WORKSPACES=1 \
     XDG_SESSION_TYPE=wayland PMW_SHOTS="$OUT" PMW_SCALE="${SCALE:-1}" \
+    XDG_CONFIG_HOME="$TMP/config" XDG_CACHE_HOME="$TMP/cache" \
+    XDG_DATA_HOME="$TMP/data" XDG_STATE_HOME="$TMP/state" XDG_RUNTIME_DIR="$TMP/run" \
+    /usr/bin/dbus-run-session -- \
     timeout 150 "$PMW_PREFIX/bin/gnome-shell" \
         --headless --wayland --no-x11 --wayland-display=pmw-visual \
         --virtual-monitor "$SIZE" --virtual-monitor "$SIZE" \

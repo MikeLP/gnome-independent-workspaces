@@ -1,7 +1,8 @@
 # GNOME independent workspaces
 
-Separate workspaces on every monitor for GNOME 51 on Wayland, like macOS Spaces: switch the
-workspace on one screen and the other screens stay where they are. Fedora 45 and Ubuntu 26.10.
+Separate workspaces on every monitor for GNOME 50 and 51 on Wayland, like macOS Spaces: switch the
+workspace on one screen and the other screens stay where they are. Fedora 44 and 45, Ubuntu
+26.04 LTS and 26.10.
 
 It ships as an **extra login session**, *GNOME (independent workspaces)*, which runs a patched
 mutter and gnome-shell installed in your home directory. The stock **GNOME** session and the
@@ -44,7 +45,11 @@ upstream behaviour.
   reach them). When it comes back, its windows return to it and it shows the workspace it showed
   before. A window moved to another workspace in the meantime returns too, onto the workspace that
   monitor shows.
-- With dynamic workspaces turned off (static count), the session uses one shared list.
+- *Settings → Multitasking* shows this mode as the one in use. The workspace modes of stock GNOME
+  are not offered there, and changing them elsewhere (they are shared with the stock session) does
+  not turn this one off: workspaces are always dynamic here.
+- Alt+Tab limited to the current workspace, the screenshot window picker and "show desktop" cover
+  what every monitor shows. A dialog or tool window on another monitor than its parent stays there.
 - Overview: each monitor shows its own workspace and thumbnails. Wheel, keys and swipes switch
   only the monitor they happen on, and leaving the overview switches nothing.
 - Indicators: the top-bar dots show the primary monitor. Every other monitor gets a thin bar
@@ -62,17 +67,19 @@ its own. To go back to one shared list that every monitor picks from, set
 | System | System GNOME | The session runs | Status |
 |---|---|---|---|
 | Fedora 45 | 51.1–51.2 | mutter/gnome-shell 51.2 + patches | used daily (two 4K monitors, scale 2) |
-| Ubuntu 26.10 | 51.0 | mutter/gnome-shell 51.2 + patches | 51.1 built there and passed the headless checks; 51.2 not yet built there; little real-world use |
+| Fedora 44 | 50.7 | mutter/gnome-shell 50.7 + patches | built and passes the headless checks; not used daily by anyone yet |
+| Ubuntu 26.10 | 51.0 | mutter/gnome-shell 51.2 + patches | built and passes the headless checks; little real-world use |
+| Ubuntu 26.04 LTS | 50.1 | mutter/gnome-shell 50.7 + patches | built and passes the headless checks; not used daily by anyone yet |
 
-Other releases are refused by `install.sh`: the patches are for GNOME 51, and the build must
-match the system's libraries. Ubuntu 26.04 LTS has GNOME 50 and is not supported.
+Both series have the same features; `install.sh` picks the one for your system. Other releases are
+refused: the patches are for GNOME 50 and 51, and the build must match the system's libraries.
 
 On Ubuntu the session is upstream GNOME, like Ubuntu's own vanilla "GNOME" session: the Adwaita
 shell theme instead of Yaru, and Ubuntu's built-in extensions (Ubuntu Dock, AppIndicators,
 Desktop Icons, Tiling Assistant) are not switched on automatically, because Ubuntu enables them through its own
-session mode. Turn them on in the *Extensions* app if you want them. Between 51.0 and 51.2 the
-settings schemas and D-Bus interfaces did not change, so the 51.2 session works with Ubuntu's
-51.0 system files.
+session mode. Turn them on in the *Extensions* app if you want them. The session's mutter
+and gnome-shell are newer than Ubuntu's own (51.2 against 51.0, 50.7 against 50.1); the settings
+schemas are the same and the D-Bus interfaces compatible, so they work with Ubuntu's system files.
 
 ## Install
 
@@ -93,9 +100,10 @@ Then:
     cd gnome-independent-workspaces
     ./install.sh            # or ./install.sh --test to run the headless checks first
 
-`install.sh` checks the system, clones mutter and gnome-shell 51.2 from gitlab.gnome.org and
-applies `patches/`, builds them in a container (`Containerfile.<distro>`, the first run takes
-several minutes), installs the per-user session files and, with `sudo`, the login-screen entry.
+`install.sh` checks the system, clones mutter and gnome-shell (51.2, or 50.7 on Fedora 44 and Ubuntu
+26.04) from gitlab.gnome.org, applies `patches/`, builds them in a container
+(`Containerfile.<distro>`, the first run takes several minutes), installs the per-user session files
+and, with `sudo`, the login-screen entry.
 **Keep this directory**: the session starts `session/pmw-gnome-shell` from it.
 
 ### Build without containers
@@ -128,7 +136,8 @@ Log out, click your user name, then the gear icon (bottom right), and choose
 
 Exactly these, all removed by `./uninstall.sh`:
 
-- `~/.local/opt/pmw/` — the patched mutter and gnome-shell (`PREFIX=` to change).
+- `~/.local/opt/pmw/` — the patched mutter and gnome-shell. To put them elsewhere:
+  `PREFIX=<dir>/pmw/usr ./install.sh`.
 - `~/.config/systemd/user/org.gnome.Shell.PMW.service`,
   `~/.config/systemd/user/gnome-session@gnome-pmw.target.d/` and
   `~/.config/gnome-session/sessions/gnome-pmw.session` — the session definition.
@@ -139,10 +148,11 @@ Exactly these, all removed by `./uninstall.sh`:
 - With `--native` only: the build dependencies (system packages, see above) and, on Ubuntu, the
   `deb-src` file. Their list stays in `~/.local/share/gnome-independent-workspaces/`.
 
-Nothing else: no system packages are replaced (with `--native`, build dependencies are added),
-and the patches write no settings. Your GNOME
-settings (dconf) are shared between the two sessions, exactly as when you switch between any two
-GNOME sessions.
+Nothing else: no system packages are replaced (with `--native`, build dependencies are added), and
+the patches write no settings. While the session runs, a few files in `$XDG_RUNTIME_DIR` (in
+memory) make GNOME Settings start with this session's Multitasking panel; they are removed when it
+ends. Your GNOME settings (dconf) are shared between the two sessions, exactly as when you switch
+between any two GNOME sessions.
 
 ## Uninstall
 
@@ -158,10 +168,14 @@ dumps) and `~/.config/pmw` (your settings for this session).
 ## Keeping up with GNOME updates
 
 The patched session should match the system's GNOME release. After a system update brings a new
-51.x point release, the launcher logs a warning (`journalctl --user -b -u org.gnome.Shell.PMW`);
-rebuild with the current patches:
+point release, the launcher logs a warning (`journalctl --user -b -u org.gnome.Shell.PMW`). Get
+the current patches and rebuild; sources made from older patches are fetched again:
 
     git pull
+    ./install.sh
+
+If the patches here are not updated yet, a newer point release often works as it is:
+
     rm -rf src
     GNOME_VERSION=51.3 ./install.sh   # if a patch no longer applies, it needs a rebase
 
@@ -174,7 +188,8 @@ and Ubuntu 27.04) needs a port of the patches.
 need it; nothing is required):
 
 - `PMW_SHARED_WORKSPACES=1` — one shared workspace list that every monitor picks from, instead
-  of a list per monitor.
+  of a list per monitor. The number of workspaces is then up to *Settings → Multitasking*, dynamic
+  or fixed.
 - `MUTTER_DEBUG_LOST_CLICKS=1` — a debugging aid, see [Troubleshooting](#troubleshooting).
 - `MUTTER_NO_CLIENT_SUSPEND=0` — tell apps in hidden windows that they are suspended, as stock
   GNOME does (see How it works).
@@ -197,6 +212,11 @@ real windows, then drives it with a virtual keyboard and pointer. It is isolated
 - `stack` — a focused window carried to the other monitor lands on top of its windows.
 - `focus` — on every monitor only the focused window looks focused and is told it is activated
   (apps such as VS Code act as inactive, and look frozen, otherwise).
+- `secondary` — everyday actions on a monitor other than the primary: focus after switching and
+  minimizing, window switchers, the screenshot picker, tiling, dragging a window while switching,
+  dialogs on another monitor than their parent, "show desktop", the lock screen.
+- `settings` — GNOME Settings shows this session's mode, and changing the workspace settings does
+  not turn it off.
 - `chrome` (opt-in, needs Google Chrome) — a real Chrome window across suspend and resume.
 
 Not covered: touchpad swipes (no virtual touchpad), more than two monitors. Shell extensions that
@@ -208,14 +228,16 @@ looking at changes by eye.
 
 ## How it works
 
-**mutter** (`patches/mutter`)
+**mutter** (`patches/<GNOME series>/mutter`)
 - Keeps a per-monitor active workspace and decides window visibility per monitor.
   `Workspace.activate()` acts on the monitor under the pointer.
 - Window activation switches only the window's monitor. A window that changes monitor takes
   that monitor's workspace.
 - Enabled only by the environment variable `MUTTER_PER_MONITOR_WORKSPACES=1`, not by GSettings:
   dconf is shared with the stock session, whose mutter does not know such a key. In this mode
-  `workspaces-only-on-primary` is forced off.
+  `workspaces-only-on-primary` is forced off and `dynamic-workspaces` on.
+- "The active workspace" is still the primary monitor's. Code that means the workspace a window is
+  seen on (focus, stacking, tiling, dragging, "show desktop") asks for the one its monitor shows.
 - Stacking: there is one window stack for all monitors. Stock mutter raises a window only above
   the windows of its own workspace (the others are hidden anyway); here the other monitors show
   other workspaces, so a raise goes above every window, and a focused window that changes monitor
@@ -227,7 +249,7 @@ looking at changes by eye.
   callbacks are still throttled for them).
 - `MUTTER_DEBUG_LOST_CLICKS=1` (off by default): the lost-clicks log, see Troubleshooting.
 
-**gnome-shell** (`patches/gnome-shell`)
+**gnome-shell** (`patches/<GNOME series>/gnome-shell`)
 - `workspaceOwners.js` assigns every workspace an owner monitor and keeps three rules: each
   monitor owns at least one workspace, each monitor shows only its own, and windows sit on their
   monitor's workspaces. A window carried across monitors takes that monitor's workspace.
@@ -243,6 +265,10 @@ looking at changes by eye.
 - The shell runs as its own systemd user unit, `org.gnome.Shell.PMW.service`, a copy of the
   stock unit with one difference: the stock unit disables user extensions in dconf when the shell
   crashes, which would also affect the stock session.
+- `pmw-settings` makes *Settings → Multitasking* show this session's mode: GLib reads
+  `settings/cc-multitasking-panel.ui` in place of the panel's built-in template
+  (`G_RESOURCE_OVERLAYS`), in Settings only and only while this session runs. Settings itself is not
+  patched. With a Settings release it was not made for it does nothing.
 - `gnome-session --session gnome-pmw` pulls that unit in through a drop-in for
   `gnome-session@gnome-pmw.target`.
 
@@ -250,8 +276,9 @@ looking at changes by eye.
 
 - Session does not start: GDM returns to the login screen; pick **GNOME**. Logs:
   `journalctl --user -b -u org.gnome.Shell.PMW`.
-- *Settings → Multitasking → Workspaces on primary display only* is ignored in this session.
-  Changing it there affects only the stock session.
+- *Settings → Multitasking* shows the stock workspace modes: Settings was started from a terminal,
+  or its release is newer than this project knows. The modes are ignored in this session; changing
+  them affects only the stock one.
 - A window looks wrong (invisible but takes clicks, missing, on the wrong workspace): point at it
   and press **Super+Shift+F12** (on keyboards where F12 is a media key, with Fn). The shell writes
   `~/.cache/pmw-diag/<time>/state.json` (every window: workspace, monitor, what mutter thinks is
@@ -300,7 +327,7 @@ explains how the patch series is kept, how to change it and how the tests work.
 GPL-2.0-or-later, like the mutter and gnome-shell code the patches modify. See `LICENSE`. As the
 license says, this comes with **no warranty**.
 
-Two patches carry Rob Keys' work: `patches/mutter/0001-*` and `patches/gnome-shell/0001-*`, ported
+Two patches in each series carry Rob Keys' work: `mutter/0001-*` and `gnome-shell/0001-*`, ported
 from [Rob-Keys/per-monitor-workspaces](https://github.com/Rob-Keys/per-monitor-workspaces), which
 publishes them under GPL-2.0 (its `LICENSE`). Those parts are under the terms given there; they
 modify files of mutter and gnome-shell, which are licensed GPL-2.0-or-later.

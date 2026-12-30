@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # GNOME Shell with independent per-monitor workspaces.
-# Started only by org.gnome.Shell@pmw.service, which only the "gnome-pmw" login session pulls in.
+# Started only by org.gnome.Shell.PMW.service, which only the "gnome-pmw" login session pulls in.
 # The stock GNOME session keeps using /usr/bin/gnome-shell.
-PREFIX="${PMW_PREFIX:-$HOME/.local/opt/pmw/usr}"
+HERE=$(cd "$(dirname "$0")" && pwd)
+PREFIX="${PMW_PREFIX:-$HOME/.local/opt/pmw/usr}"   # set by the unit, see install-user-session.sh
 
 if [ ! -x "$PREFIX/bin/gnome-shell" ]; then
     echo "pmw: $PREFIX/bin/gnome-shell is missing; run build.sh, or log in to the normal GNOME session" >&2
@@ -29,6 +30,11 @@ if [ -r "$PMW_ENV" ]; then
     . "$PMW_ENV"
     set +a
 fi
+
+# Settings > Multitasking shows this session's workspace mode. The unit undoes it at the end.
+# The shell reads the variable for the Settings panels it starts itself (src/shell-app.c).
+PMW_SETTINGS_OVERLAY=$("$HERE/pmw-settings" start)
+export PMW_SETTINGS_OVERLAY
 
 # The patched shell should match the system GNOME: same major version, ideally the same
 # release. Warn in the journal after a system update (dnf/apt) so it gets rebuilt.

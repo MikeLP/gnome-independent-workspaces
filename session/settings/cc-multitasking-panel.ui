@@ -1,0 +1,214 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+The Multitasking panel of GNOME Settings (gnome-control-center 50 and 51), as shown in the
+"GNOME (independent workspaces)" session: panels/multitasking/cc-multitasking-panel.blp,
+compiled, with the workspace modes this session ignores hidden and its own mode added. The marked
+parts are the changes. Settings itself is not modified: session/pmw-settings makes GLib read this
+file in place of the built-in template (G_RESOURCE_OVERLAYS), in this session only.
+gnome-control-center is GPL-2.0-or-later.
+-->
+<interface>
+  <requires lib="gtk" version="4.0"/>
+  <template class="CcMultitaskingPanel" parent="CcPanel">
+    <property name="child">
+      <object class="AdwToolbarView">
+        <child type="top">
+          <object class="AdwHeaderBar"/>
+        </child>
+        <property name="content">
+          <object class="AdwPreferencesPage">
+            <child>
+              <object class="AdwPreferencesGroup">
+                <property name="title" translatable="yes">Screen Edges</property>
+                <property name="separate-rows">true</property>
+                <child>
+                  <object class="CcIllustratedRow" id="hot_corner_row">
+                    <property name="activatable-widget">hot_corner_switch</property>
+                    <property name="title" translatable="yes">_Hot Corner</property>
+                    <property name="subtitle" translatable="yes">Touch the top-left corner to open the Activities Overview</property>
+                    <property name="use-underline">true</property>
+                    <property name="resource">/org/gnome/control-center/multitasking/assets/hot-corner.svg</property>
+                    <child>
+                      <object class="GtkSwitch" id="hot_corner_switch">
+                        <property name="valign">3</property>
+                      </object>
+                    </child>
+                  </object>
+                </child>
+                <child>
+                  <object class="CcIllustratedRow" id="active_screen_edges_row">
+                    <property name="activatable-widget">active_screen_edges_switch</property>
+                    <property name="title" translatable="yes">_Window Resize</property>
+                    <property name="subtitle" translatable="yes">Drag windows against the top, left, and right screen edges to resize them</property>
+                    <property name="use-underline">true</property>
+                    <property name="resource">/org/gnome/control-center/multitasking/assets/active-screen-edges.svg</property>
+                    <child>
+                      <object class="GtkSwitch" id="active_screen_edges_switch">
+                        <property name="valign">3</property>
+                      </object>
+                    </child>
+                  </object>
+                </child>
+              </object>
+            </child>
+            <child>
+              <object class="AdwPreferencesGroup" id="system_group">
+                <property name="title" translatable="yes">System</property>
+                <property name="visible">false</property>
+                <child>
+                  <object class="AdwSwitchRow" id="save_restore_row">
+                    <property name="title" translatable="yes">Reopen Windows After Login</property>
+                    <property name="subtitle" translatable="yes">Restore windows that were open when you last used the computer</property>
+                  </object>
+                </child>
+              </object>
+            </child>
+            <child>
+              <!-- independent workspaces: hidden, workspaces are always dynamic -->
+              <object class="AdwPreferencesGroup">
+                <property name="visible">false</property>
+                <property name="title" translatable="yes">Workspaces</property>
+                <child>
+                  <object class="AdwActionRow">
+                    <property name="activatable-widget">dynamic_workspaces_radio</property>
+                    <property name="title" translatable="yes">_Dynamic Workspaces</property>
+                    <property name="subtitle" translatable="yes">Automatically removes empty workspaces</property>
+                    <property name="use-underline">true</property>
+                    <child type="prefix">
+                      <object class="GtkCheckButton" id="dynamic_workspaces_radio">
+                        <property name="valign">3</property>
+                      </object>
+                    </child>
+                  </object>
+                </child>
+                <child>
+                  <object class="AdwActionRow">
+                    <property name="activatable-widget">fixed_workspaces_radio</property>
+                    <property name="title" translatable="yes">_Fixed Number of Workspaces</property>
+                    <property name="subtitle" translatable="yes">Specify a number of permanent workspaces</property>
+                    <property name="use-underline">true</property>
+                    <child type="prefix">
+                      <object class="GtkCheckButton" id="fixed_workspaces_radio">
+                        <property name="valign">3</property>
+                        <property name="group">dynamic_workspaces_radio</property>
+                        <signal name="toggled" handler="fixed_workspaces_changed_cb" object="CcMultitaskingPanel"/>
+                      </object>
+                    </child>
+                  </object>
+                </child>
+                <child>
+                  <object class="AdwSpinRow" id="number_of_workspaces_spin_row">
+                    <property name="sensitive" bind-source="fixed_workspaces_radio" bind-property="active" bind-flags="sync-create"/>
+                    <property name="title" translatable="yes">_Number of Workspaces</property>
+                    <property name="use-underline">true</property>
+                    <property name="adjustment">workspaces_adjustment</property>
+                    <signal name="notify::value" handler="fixed_workspaces_changed_cb" object="CcMultitaskingPanel"/>
+                  </object>
+                </child>
+              </object>
+            </child>
+            <child>
+              <!-- independent workspaces: hidden, replaced by the next group -->
+              <object class="AdwPreferencesGroup" id="workspaces_display_group">
+                <property name="visible">false</property>
+                <property name="title" translatable="yes">Multi-Monitor</property>
+                <child>
+                  <object class="CcIllustratedRow">
+                    <property name="activatable-widget">workspaces_primary_display_radio</property>
+                    <property name="title" translatable="yes">Workspaces on _primary display only</property>
+                    <property name="use-underline">true</property>
+                    <property name="resource">/org/gnome/control-center/multitasking/assets/workspaces-primary-display.svg</property>
+                    <child type="prefix">
+                      <object class="GtkCheckButton" id="workspaces_primary_display_radio">
+                        <property name="valign">3</property>
+                      </object>
+                    </child>
+                  </object>
+                </child>
+                <child>
+                  <object class="CcIllustratedRow">
+                    <property name="activatable-widget">workspaces_span_displays_radio</property>
+                    <property name="title" translatable="yes">Workspaces on all d_isplays</property>
+                    <property name="use-underline">true</property>
+                    <property name="resource">/org/gnome/control-center/multitasking/assets/workspaces-span-displays.svg</property>
+                    <child type="prefix">
+                      <object class="GtkCheckButton" id="workspaces_span_displays_radio">
+                        <property name="valign">3</property>
+                        <property name="group">workspaces_primary_display_radio</property>
+                      </object>
+                    </child>
+                  </object>
+                </child>
+              </object>
+            </child>
+            <!-- independent workspaces: the mode of this session -->
+            <child>
+              <object class="AdwPreferencesGroup">
+                <property name="title" translatable="yes">Multi-Monitor</property>
+                <property name="description">Workspaces on the primary display only, or shared by all displays, are available in the standard GNOME session: choose it when you log in.</property>
+                <child>
+                  <object class="CcIllustratedRow">
+                    <property name="title">Independent workspaces on every display</property>
+                    <property name="subtitle">Each display has its own workspaces and switches on its own. Empty ones are removed automatically.</property>
+                    <property name="resource">/org/gnome/control-center/multitasking/assets/workspaces-span-displays.svg</property>
+                    <property name="activatable-widget">pmw_independent_radio</property>
+                    <child type="prefix">
+                      <object class="GtkCheckButton" id="pmw_independent_radio">
+                        <property name="valign">3</property>
+                        <property name="active">true</property>
+                        <property name="group">pmw_no_other_radio</property>
+                      </object>
+                    </child>
+                    <child type="prefix">
+                      <!-- a radio button needs a group; never shown -->
+                      <object class="GtkCheckButton" id="pmw_no_other_radio">
+                        <property name="visible">false</property>
+                      </object>
+                    </child>
+                  </object>
+                </child>
+              </object>
+            </child>
+            <child>
+              <object class="AdwPreferencesGroup">
+                <property name="title" translatable="yes">App Switching</property>
+                <!-- independent workspaces: does not depend on the number of workspaces -->
+                <child>
+                  <object class="AdwActionRow">
+                    <property name="activatable-widget">all_workspaces_radio</property>
+                    <property name="title" translatable="yes">Include apps from all _workspaces</property>
+                    <property name="use-underline">true</property>
+                    <child type="prefix">
+                      <object class="GtkCheckButton" id="all_workspaces_radio">
+                        <property name="valign">3</property>
+                      </object>
+                    </child>
+                  </object>
+                </child>
+                <child>
+                  <object class="AdwActionRow">
+                    <property name="activatable-widget">current_workspace_radio</property>
+                    <property name="title" translatable="yes">Include apps from the _current workspace only</property>
+                    <property name="use-underline">true</property>
+                    <child type="prefix">
+                      <object class="GtkCheckButton" id="current_workspace_radio">
+                        <property name="valign">3</property>
+                        <property name="group">all_workspaces_radio</property>
+                      </object>
+                    </child>
+                  </object>
+                </child>
+              </object>
+            </child>
+          </object>
+        </property>
+      </object>
+    </property>
+  </template>
+  <object class="GtkAdjustment" id="workspaces_adjustment">
+    <property name="lower">1</property>
+    <property name="step-increment">1</property>
+    <property name="value">4</property>
+    <property name="upper">36</property>
+  </object>
+</interface>

@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# GNOME Settings in the "GNOME (independent workspaces)" session. Its Multitasking panel offers
+# the workspace modes of stock GNOME, which this session ignores. Show the mode that is really
+# in use instead, by letting GLib read settings/cc-multitasking-panel.ui in place of the template
+# built into Settings (G_RESOURCE_OVERLAYS). Settings itself, its files and dconf stay as they
+# are, and the stock session is not affected.
+#
+# Settings and its search provider are started by D-Bus. While the session runs, service files in
+# $XDG_RUNTIME_DIR/dbus-1/services, which come before the system's, start them through this script.
+#
+#   pmw-settings start          when the session starts: write those files; prints the overlay
+#   pmw-settings stop           when it ends: remove them
+#   pmw-settings exec <cmd...>  run Settings with the overlay
+set -uo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)
+OVERLAY="/org/gnome/control-center/multitasking/cc-multitasking-panel.ui=$HERE/settings/cc-multitasking-panel.ui"
+SERVICES="org.gnome.Settings org.gnome.Settings.SearchProvider"
+SYSTEM_DIR=/usr/share/dbus-1/services
+RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/dbus-1/services
+MARK="# Written by pmw-settings"
+
+reload_bus() {
+    timeout 5 gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
+        --method org.freedesktop.DBus.ReloadConfig >/dev/null 2>&1 || true
+}
+
+# Succeeds if there was something to remove.
+remove_services() {
+    local name status=1
+    for name in $SERVICES; do
+        grep -qsF "$MARK" "$RUNTIME_DIR/$name.service" || continue
+        rm -f "$RUNTIME_DIR/$name.service" && status=0
+    done
+    return $status
+}
+
+case "${1:-}" in
+start)
+    remove_services && changed=1 || changed=
+    # The template has to match the program: only the releases it was made for. With one shared
+    # list (PMW_SHARED_WORKSPACES=1) the number of workspaces is up to Settings, as in stock GNOME.
+    version=$(timeout 10 /usr/bin/gnome-control-center --version 2>/dev/null | awk '{print $NF}')
+    if [[ "$version" =~ ^(50|51)(\.|$) ]] && [ "${PMW_SHARED_WORKSPACES:-}" != 1 ] && mkdir -p "$RUNTIME_DIR"; then
+        for name in $SERVICES; do
+            command=$(sed -n 's/^Exec=//p' "$SYSTEM_DIR/$name.service" 2>/dev/null | head -1)
+            [ -n "$command" ] && [ ! -e "$RUNTIME_DIR/$name.service" ] || continue
+            printf "%s\n[D-BUS Service]\nName=%s\nExec='%s' exec %s\n" \
+                "$MARK" "$name" "${HERE//\'/\'\\\'\'}/pmw-settings" "$command" >"$RUNTIME_DIR/$name.service" && changed=1
+        done
+        echo "$OVERLAY"
+    fi
+    [ -z "$changed" ] || reload_bus
+    ;;
+stop)
+    remove_services && reload_bus
+    ;;
+exec)
+    shift
+    export G_RESOURCE_OVERLAYS="${G_RESOURCE_OVERLAYS:+$G_RESOURCE_OVERLAYS:}$OVERLAY"
+    exec "$@"
+    ;;
+*)
+    echo "usage: $0 start | stop | exec <command...>" >&2
+    exit 2
+    ;;
+esac
+exit 0

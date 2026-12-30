@@ -9,15 +9,28 @@
 # $XDG_RUNTIME_DIR/dbus-1/services, which come before the system's, start them through this script.
 #
 #   pmw-settings start          when the session starts: write those files; prints the overlay
+#                               (<resource>=<file>, for G_RESOURCE_OVERLAYS)
 #   pmw-settings stop           when it ends: remove them
 #   pmw-settings exec <cmd...>  run Settings with the overlay
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
-OVERLAY="/org/gnome/control-center/multitasking/cc-multitasking-panel.ui=$HERE/settings/cc-multitasking-panel.ui"
 SERVICES="org.gnome.Settings org.gnome.Settings.SearchProvider"
 SYSTEM_DIR=/usr/share/dbus-1/services
 RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/dbus-1/services
+PANEL=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/pmw-settings/cc-multitasking-panel.ui
+OVERLAY=/org/gnome/control-center/multitasking/cc-multitasking-panel.ui=$PANEL
 MARK="# Written by pmw-settings"
+
+# The template has to have exactly the parts the program looks for: Ubuntu's Settings has a group
+# for its dock there.
+write_panel() {
+    mkdir -p "$(dirname "$PANEL")" || return 1
+    if grep -q dock_each_monitor_radio /usr/bin/gnome-control-center; then
+        cat "$HERE/settings/cc-multitasking-panel.ui" >"$PANEL"
+    else
+        sed '/<!-- ubuntu: begin/,/<!-- ubuntu: end/d' "$HERE/settings/cc-multitasking-panel.ui" >"$PANEL"
+    fi
+}
 
 reload_bus() {
     timeout 5 gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
@@ -27,6 +40,7 @@ reload_bus() {
 # Succeeds if there was something to remove.
 remove_services() {
     local name status=1
+    rm -rf "$(dirname "$PANEL")"
     for name in $SERVICES; do
         grep -qsF "$MARK" "$RUNTIME_DIR/$name.service" || continue
         rm -f "$RUNTIME_DIR/$name.service" && status=0
@@ -40,7 +54,8 @@ start)
     # The template has to match the program: only the releases it was made for. With one shared
     # list (PMW_SHARED_WORKSPACES=1) the number of workspaces is up to Settings, as in stock GNOME.
     version=$(timeout 10 /usr/bin/gnome-control-center --version 2>/dev/null | awk '{print $NF}')
-    if [[ "$version" =~ ^(50|51)(\.|$) ]] && [ "${PMW_SHARED_WORKSPACES:-}" != 1 ] && mkdir -p "$RUNTIME_DIR"; then
+    if [[ "$version" =~ ^(50|51)(\.|$) ]] && [ "${PMW_SHARED_WORKSPACES:-}" != 1 ] &&
+        write_panel && mkdir -p "$RUNTIME_DIR"; then
         for name in $SERVICES; do
             command=$(sed -n 's/^Exec=//p' "$SYSTEM_DIR/$name.service" 2>/dev/null | head -1)
             [ -n "$command" ] && [ ! -e "$RUNTIME_DIR/$name.service" ] || continue
@@ -56,7 +71,9 @@ stop)
     ;;
 exec)
     shift
-    export G_RESOURCE_OVERLAYS="${G_RESOURCE_OVERLAYS:+$G_RESOURCE_OVERLAYS:}$OVERLAY"
+    if [ -r "$PANEL" ]; then
+        export G_RESOURCE_OVERLAYS="${G_RESOURCE_OVERLAYS:+$G_RESOURCE_OVERLAYS:}$OVERLAY"
+    fi
     exec "$@"
     ;;
 *)

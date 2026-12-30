@@ -71,7 +71,7 @@ export async function run() {
         return new TextDecoder().decode(bytes).split('\0');
     };
     const overlaid = win => environOf(win).some(v =>
-        v.startsWith('G_RESOURCE_OVERLAYS=') && v.includes('/settings/cc-multitasking-panel.ui'));
+        v.startsWith('G_RESOURCE_OVERLAYS=') && v.includes('/pmw-settings/cc-multitasking-panel.ui'));
     const closeSettings = async () => {
         const win = settingsWindow();
         const pid = win.get_pid();

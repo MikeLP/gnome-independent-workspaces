@@ -54,6 +54,10 @@ run_suite() {
             --virtual-monitor 1280x720 --virtual-monitor 1280x720 \
             --automation-script="$HERE/nested-check-$suite.js" > "$tmp/log" 2>&1
     grep -E '^(ok |FAIL|BAD|NOTE|DEBUG|PROBE|INFO|RESULT_DIR|  )|JS ERROR|Script failed' "$tmp/log" | sed "s/^/[$suite] /"
+    # GTK's message when the panel template (session/settings/) lacks a part Settings looks for.
+    if grep -m1 'from class template' "$tmp/log"; then
+        echo "[$suite] RESULT: FAIL (the Settings panel does not fit this release, log: $tmp/log)"; return 1
+    fi
     if grep -q PMW_NESTED_CHECK_PASS "$tmp/log"; then
         echo "[$suite] RESULT: PASS"; [ -n "${PMW_KEEP:-}" ] || rm -rf "$tmp"; return 0
     fi

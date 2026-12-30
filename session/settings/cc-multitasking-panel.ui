@@ -200,6 +200,37 @@ gnome-control-center is GPL-2.0-or-later.
                 </child>
               </object>
             </child>
+            <!-- ubuntu: begin (only in Ubuntu's Settings; pmw-settings leaves it out elsewhere) -->
+            <child>
+              <object class="AdwPreferencesGroup" id="monitor_isolation_group">
+                <child>
+                  <object class="AdwActionRow">
+                    <property name="activatable-widget">dock_monitors_isolation_radio</property>
+                    <property name="title" translatable="yes">Include apps from all _monitors</property>
+                    <property name="use-underline">true</property>
+                    <child type="prefix">
+                      <object class="GtkCheckButton" id="dock_monitors_isolation_radio">
+                        <property name="valign">3</property>
+                      </object>
+                    </child>
+                  </object>
+                </child>
+                <child>
+                  <object class="AdwActionRow">
+                    <property name="activatable-widget">dock_each_monitor_radio</property>
+                    <property name="title" translatable="yes">Include apps from _each monitor only</property>
+                    <property name="use-underline">true</property>
+                    <child type="prefix">
+                      <object class="GtkCheckButton" id="dock_each_monitor_radio">
+                        <property name="valign">3</property>
+                        <property name="group">dock_monitors_isolation_radio</property>
+                      </object>
+                    </child>
+                  </object>
+                </child>
+              </object>
+            </child>
+            <!-- ubuntu: end -->
           </object>
         </property>
       </object>

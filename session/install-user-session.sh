@@ -16,6 +16,10 @@ SESSION="$CFG/gnome-session/sessions/gnome-pmw.session"
 if [ "${1:-}" = uninstall ]; then
     "$HERE/pmw-settings" stop
     rm -rf "$TARGET_D" "$SHELL_UNIT" "$OLD_SHELL_D" "$SESSION"
+    # Directories that are empty now; the install may have made them.
+    for dir in "$CFG/systemd/user" "$CFG/systemd" "$CFG/gnome-session/sessions" "$CFG/gnome-session"; do
+        rmdir "$dir" 2>/dev/null || true
+    done
     systemctl --user daemon-reload || echo "warning: systemctl --user daemon-reload failed; the next login picks the change up" >&2
     echo "removed user parts; also run: sudo rm /usr/share/wayland-sessions/gnome-pmw.desktop"
     exit 0

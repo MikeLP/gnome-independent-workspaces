@@ -64,6 +64,7 @@ if [ "${1:-}" != --keep-build ]; then
     if [ "$(basename "$(dirname "$PREFIX")")" = pmw ]; then
         echo "== removing the build: $(dirname "$PREFIX") and the build directories in src/"
         rm -rf "$(dirname "$PREFIX")"
+        rmdir "$(dirname "$(dirname "$PREFIX")")" 2>/dev/null || true   # ~/.local/opt, if empty
     else
         echo "PREFIX $PREFIX is not <dir>/pmw/usr; remove it yourself if it holds only this build" >&2
     fi

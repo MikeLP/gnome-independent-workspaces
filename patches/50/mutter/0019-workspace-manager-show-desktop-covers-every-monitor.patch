@@ -1,0 +1,246 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 07:32:38 -0700
+Subject: [PATCH 19/21] workspace-manager: "show desktop" covers every monitor
+
+Showing the desktop hides the windows of the active workspace, which used
+to mean every monitor. With per-monitor workspaces it hid only the primary
+monitor's windows, wherever the shortcut was pressed.
+
+Hide the windows of every workspace that is on screen, and bring them all
+back on the second press. A window opened meanwhile ends the mode only on
+its own monitor.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/core/keybindings.c                    |  4 +-
+ src/core/meta-workspace-manager-private.h |  5 ++
+ src/core/meta-workspace-manager.c         | 96 ++++++++++++++++++++---
+ src/core/window.c                         |  6 +-
+ src/x11/events.c                          |  3 +-
+ 5 files changed, 100 insertions(+), 14 deletions(-)
+
+diff --git a/src/core/keybindings.c b/src/core/keybindings.c
+index 870c86e4dd33..2a573d3e07c0 100644
+--- a/src/core/keybindings.c
++++ b/src/core/keybindings.c
+@@ -1981,10 +1981,10 @@ handle_show_desktop (MetaDisplay           *display,
+ {
+   MetaWorkspaceManager *workspace_manager = display->workspace_manager;
+ 
+-  if (workspace_manager->active_workspace->showing_desktop)
++  if (meta_workspace_manager_is_showing_desktop (workspace_manager))
+     {
+       meta_workspace_manager_unshow_desktop (workspace_manager);
+-      meta_workspace_focus_default_window (workspace_manager->active_workspace,
++      meta_workspace_focus_default_window (meta_workspace_manager_get_current_workspace (workspace_manager),
+                                            NULL,
+                                            clutter_event_get_time (event));
+     }
+diff --git a/src/core/meta-workspace-manager-private.h b/src/core/meta-workspace-manager-private.h
+index ed184febfd08..49474c7de3c0 100644
+--- a/src/core/meta-workspace-manager-private.h
++++ b/src/core/meta-workspace-manager-private.h
+@@ -103,10 +103,15 @@ void meta_workspace_manager_free_workspace_layout (MetaWorkspaceLayout *layout);
+ void meta_workspace_manager_minimize_all_on_active_workspace_except (MetaWorkspaceManager *workspace_manager,
+                                                                      MetaWindow           *keep);
+ 
++/* Whether the desktop is shown: with per-monitor workspaces, on every monitor */
++gboolean meta_workspace_manager_is_showing_desktop (MetaWorkspaceManager *workspace_manager);
++
+ /* Show/hide the desktop (temporarily hide all windows) */
+ void meta_workspace_manager_show_desktop   (MetaWorkspaceManager *workspace_manager,
+                                             guint32               timestamp);
+ void meta_workspace_manager_unshow_desktop (MetaWorkspaceManager *workspace_manager);
++void meta_workspace_manager_unshow_desktop_on_workspace (MetaWorkspaceManager *workspace_manager,
++                                                         MetaWorkspace        *workspace);
+ 
+ void meta_workspace_manager_workspace_switched (MetaWorkspaceManager *workspace_manager,
+                                                 int                   from,
+diff --git a/src/core/meta-workspace-manager.c b/src/core/meta-workspace-manager.c
+index ea8d5514e3a8..035626fe94db 100644
+--- a/src/core/meta-workspace-manager.c
++++ b/src/core/meta-workspace-manager.c
+@@ -1183,27 +1183,71 @@ void
+ meta_workspace_manager_minimize_all_on_active_workspace_except (MetaWorkspaceManager *workspace_manager,
+                                                                 MetaWindow           *keep)
+ {
++  MetaWorkspace *workspace = meta_window_get_active_workspace (keep);
+   GList *l;
+ 
+-  for (l = workspace_manager->active_workspace->windows; l; l = l->next)
++  for (l = workspace->windows; l; l = l->next)
+     {
+       MetaWindow *w = l->data;
+ 
+-      if (w->has_minimize_func && w != keep)
++      if (w->has_minimize_func && w != keep &&
++          meta_window_get_active_workspace (w) == workspace)
+         meta_window_minimize (w);
+     }
+ }
+ 
++/* Every workspace that is on screen: with per-monitor workspaces one per
++ * monitor, otherwise the active one. */
++static GList *
++list_visible_workspaces (MetaWorkspaceManager *workspace_manager)
++{
++  GList *visible = NULL;
++  GList *l;
++
++  for (l = workspace_manager->workspaces; l; l = l->next)
++    {
++      if (meta_workspace_manager_is_workspace_active (workspace_manager,
++                                                      l->data))
++        visible = g_list_prepend (visible, l->data);
++    }
++
++  return visible;
++}
++
++gboolean
++meta_workspace_manager_is_showing_desktop (MetaWorkspaceManager *workspace_manager)
++{
++  g_autoptr (GList) visible = list_visible_workspaces (workspace_manager);
++  GList *l;
++
++  for (l = visible; l; l = l->next)
++    {
++      MetaWorkspace *workspace = l->data;
++
++      if (!workspace->showing_desktop)
++        return FALSE;
++    }
++
++  return visible != NULL;
++}
++
+ void
+ meta_workspace_manager_show_desktop (MetaWorkspaceManager *workspace_manager,
+                                      guint32               timestamp)
+ {
++  g_autoptr (GList) visible = NULL;
+   GList *l;
+ 
+-  if (workspace_manager->active_workspace->showing_desktop)
++  if (meta_workspace_manager_is_showing_desktop (workspace_manager))
+     return;
+ 
+-  workspace_manager->active_workspace->showing_desktop = TRUE;
++  visible = list_visible_workspaces (workspace_manager);
++  for (l = visible; l; l = l->next)
++    {
++      MetaWorkspace *workspace = l->data;
++
++      workspace->showing_desktop = TRUE;
++    }
+ 
+   queue_windows_showing (workspace_manager);
+ 
+@@ -1226,13 +1270,23 @@ meta_workspace_manager_show_desktop (MetaWorkspaceManager *workspace_manager,
+                  0, NULL);
+ }
+ 
+-void
+-meta_workspace_manager_unshow_desktop (MetaWorkspaceManager *workspace_manager)
++static void
++unshow_desktop_on_workspaces (MetaWorkspaceManager *workspace_manager,
++                              GList                *workspaces)
+ {
+-  if (!workspace_manager->active_workspace->showing_desktop)
+-    return;
++  gboolean changed = FALSE;
++  GList *l;
+ 
+-  workspace_manager->active_workspace->showing_desktop = FALSE;
++  for (l = workspaces; l; l = l->next)
++    {
++      MetaWorkspace *workspace = l->data;
++
++      changed |= workspace->showing_desktop;
++      workspace->showing_desktop = FALSE;
++    }
++
++  if (!changed)
++    return;
+ 
+   queue_windows_showing (workspace_manager);
+ 
+@@ -1241,6 +1295,23 @@ meta_workspace_manager_unshow_desktop (MetaWorkspaceManager *workspace_manager)
+                  0, NULL);
+ }
+ 
++void
++meta_workspace_manager_unshow_desktop (MetaWorkspaceManager *workspace_manager)
++{
++  g_autoptr (GList) visible = list_visible_workspaces (workspace_manager);
++
++  unshow_desktop_on_workspaces (workspace_manager, visible);
++}
++
++void
++meta_workspace_manager_unshow_desktop_on_workspace (MetaWorkspaceManager *workspace_manager,
++                                                    MetaWorkspace        *workspace)
++{
++  GList link = { .data = workspace };
++
++  unshow_desktop_on_workspaces (workspace_manager, &link);
++}
++
+ /**
+  * meta_workspace_manager_get_workspaces: (skip)
+  * @workspace_manager: a #MetaWorkspaceManager
+@@ -1412,6 +1483,13 @@ meta_workspace_manager_activate_workspace_for_monitor (MetaWorkspaceManager *wor
+           g_signal_emit (workspace_manager,
+                          workspace_manager_signals[ACTIVE_WORKSPACE_CHANGED],
+                          0);
++          if (old_global_workspace &&
++              old_global_workspace->showing_desktop != workspace->showing_desktop)
++            {
++              g_signal_emit (workspace_manager,
++                             workspace_manager_signals[SHOWING_DESKTOP_CHANGED],
++                             0, NULL);
++            }
+         }
+     }
+ 
+diff --git a/src/core/window.c b/src/core/window.c
+index d7a718abedae..91f635885679 100644
+--- a/src/core/window.c
++++ b/src/core/window.c
+@@ -884,9 +884,10 @@ static void
+ maybe_leave_show_desktop_mode (MetaWindow *window)
+ {
+   MetaWorkspaceManager *workspace_manager = window->display->workspace_manager;
++  MetaWorkspace *workspace = meta_window_get_active_workspace (window);
+   gboolean is_desktop_or_dock;
+ 
+-  if (!meta_window_get_active_workspace (window)->showing_desktop)
++  if (!workspace->showing_desktop)
+     return;
+ 
+   /* If the window is a transient for the dock or desktop, don't
+@@ -905,7 +906,8 @@ maybe_leave_show_desktop_mode (MetaWindow *window)
+     {
+       meta_workspace_manager_minimize_all_on_active_workspace_except (workspace_manager,
+                                                                       window);
+-      meta_workspace_manager_unshow_desktop (workspace_manager);
++      meta_workspace_manager_unshow_desktop_on_workspace (workspace_manager,
++                                                          workspace);
+     }
+ }
+ 
+diff --git a/src/x11/events.c b/src/x11/events.c
+index 4491b9dc8b9d..70cbc7de439e 100644
+--- a/src/x11/events.c
++++ b/src/x11/events.c
+@@ -1685,7 +1685,8 @@ handle_other_xevent (MetaX11Display *x11_display,
+                   else
+                     {
+                       meta_workspace_manager_unshow_desktop (workspace_manager);
+-                      meta_workspace_focus_default_window (workspace_manager->active_workspace, NULL, timestamp);
++                      meta_workspace_focus_default_window (meta_workspace_manager_get_current_workspace (workspace_manager),
++                                                           NULL, timestamp);
+                     }
+                 }
+               else if (event->xclient.message_type ==

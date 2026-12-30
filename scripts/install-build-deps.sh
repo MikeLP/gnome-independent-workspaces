@@ -31,7 +31,7 @@ ubuntu-*) installed() { dpkg-query -W -f '${db:Status-Abbrev} ${Package}\n' | aw
 esac
 
 case "$distro" in
-fedora-45)
+fedora-44|fedora-45)
     plan="  dnf install dnf5-plugins git meson ninja-build gcc sassc xcb-util-devel
   dnf builddep mutter gnome-shell   (with the fedora-source and updates-source repos)"
     run() {
@@ -40,7 +40,7 @@ fedora-45)
             mutter gnome-shell
     }
     ;;
-ubuntu-26.10)
+ubuntu-26.04|ubuntu-26.10)
     need_src=
     if ! grep -qsE '^(Types:.*deb-src|deb-src )' /etc/apt/sources.list.d/*.sources \
         /etc/apt/sources.list.d/*.list /etc/apt/sources.list; then

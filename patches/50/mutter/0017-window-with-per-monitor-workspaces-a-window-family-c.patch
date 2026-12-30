@@ -1,0 +1,92 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 07:32:38 -0700
+Subject: [PATCH 17/21] window: with per-monitor workspaces, a window family
+ can span monitors
+
+Changing a window's workspace takes its dialogs and its parents along.
+With per-monitor workspaces a window carried to another monitor takes the
+workspace of that monitor, and so did the rest of its family, which stayed
+on the first monitor: the parent disappeared as soon as its tool window or
+find dialog was moved away, and activating either one hid the other.
+
+Take along only the windows on the same monitor. A modal dialog that has
+to come into view for its parent goes to the workspace its own monitor
+shows.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/core/window.c | 35 +++++++++++++++++++++++++++--------
+ 1 file changed, 27 insertions(+), 8 deletions(-)
+
+diff --git a/src/core/window.c b/src/core/window.c
+index 42fe993d5cf0..d7a718abedae 100644
+--- a/src/core/window.c
++++ b/src/core/window.c
+@@ -5108,12 +5108,13 @@ meta_window_focus (MetaWindow  *window,
+       !modal_transient->unmanaging &&
+       meta_window_transient_can_focus (modal_transient))
+     {
+-      /* With per-monitor workspaces this is the workspace of the window's own
++      /* With per-monitor workspaces this is the workspace of the dialog's own
+        * monitor: the global active one belongs to the primary monitor, and
+        * moving the dialog there (its ancestors follow) would hide the whole
+        * family on any other monitor. Without per-monitor workspaces it is the
+        * global active workspace, as before. */
+-      MetaWorkspace *workspace = meta_window_get_active_workspace (window);
++      MetaWorkspace *workspace =
++        meta_window_get_active_workspace (modal_transient);
+ 
+       meta_topic (META_DEBUG_FOCUS,
+                   "%s has %s as a modal transient, so focusing it instead.",
+@@ -5331,11 +5332,26 @@ meta_window_change_workspace_without_transients (MetaWindow    *window,
+   set_workspace_state (window, FALSE, workspace);
+ }
+ 
++typedef struct
++{
++  MetaWorkspace *workspace;
++  MetaLogicalMonitor *logical_monitor;
++} ChangeWorkspaceData;
++
+ static gboolean
+ change_workspace_foreach (MetaWindow *window,
+-                          void       *data)
++                          void       *user_data)
+ {
+-  meta_window_change_workspace_without_transients (window, data);
++  ChangeWorkspaceData *data = user_data;
++
++  /* With per-monitor workspaces a workspace is on screen on one monitor: a
++   * dialog or parent on another monitor stays on that monitor's workspace,
++   * or it would disappear. */
++  if (meta_prefs_get_per_monitor_workspaces () &&
++      meta_window_get_main_logical_monitor (window) != data->logical_monitor)
++    return TRUE;
++
++  meta_window_change_workspace_without_transients (window, data->workspace);
+   return TRUE;
+ }
+ 
+@@ -5343,14 +5359,17 @@ void
+ meta_window_change_workspace (MetaWindow    *window,
+                               MetaWorkspace *workspace)
+ {
++  ChangeWorkspaceData data = {
++    .workspace = workspace,
++    .logical_monitor = meta_window_get_main_logical_monitor (window),
++  };
++
+   g_return_if_fail (!window->override_redirect);
+ 
+   meta_window_change_workspace_without_transients (window, workspace);
+ 
+-  meta_window_foreach_transient (window, change_workspace_foreach,
+-                                 workspace);
+-  meta_window_foreach_ancestor (window, change_workspace_foreach,
+-                                workspace);
++  meta_window_foreach_transient (window, change_workspace_foreach, &data);
++  meta_window_foreach_ancestor (window, change_workspace_foreach, &data);
+ }
+ 
+ static void

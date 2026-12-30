@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 07:32:56 -0700
+Subject: [PATCH 17/18] shell-app: Settings panels show the mode of the
+ independent-workspaces session
+
+The Multitasking panel of Settings lets the user pick a workspace mode of
+stock GNOME, which does nothing with per-monitor workspaces. The login
+session shows its own mode there by overriding the template of the panel
+(G_RESOURCE_OVERLAYS) in the D-Bus service files it writes for Settings.
+
+A panel started from its own desktop file, such as Display Settings in
+the desktop menu, does not go through D-Bus. Pass the override on to it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/shell-app.c | 21 +++++++++++++++++++++
+ 1 file changed, 21 insertions(+)
+
+diff --git a/src/shell-app.c b/src/shell-app.c
+index 618f2ad1a300..ec0d410f8654 100644
+--- a/src/shell-app.c
++++ b/src/shell-app.c
+@@ -1381,6 +1381,25 @@ apply_discrete_gpu_env (GAppLaunchContext *context,
+   g_debug ("Could not find discrete GPU in switcheroo-control, not applying environment");
+ }
+ 
++/* The Multitasking panel of Settings offers the workspace modes of stock GNOME,
++ * which do nothing with per-monitor workspaces. The login session provides a
++ * panel template that shows its own mode (session/pmw-settings); it is passed
++ * on here to the Settings panels that are not started by D-Bus. */
++static void
++apply_settings_overlay (GAppLaunchContext *context,
++                        GDesktopAppInfo   *info)
++{
++  const char *overlay = g_getenv ("PMW_SETTINGS_OVERLAY");
++  g_autofree char *program = NULL;
++
++  if (!overlay || !*overlay || !g_app_info_get_executable (G_APP_INFO (info)))
++    return;
++
++  program = g_path_get_basename (g_app_info_get_executable (G_APP_INFO (info)));
++  if (g_strcmp0 (program, "gnome-control-center") == 0)
++    g_app_launch_context_setenv (context, "G_RESOURCE_OVERLAYS", overlay);
++}
++
+ /**
+  * shell_app_launch:
+  * @timestamp: Event timestamp, or 0 for current event timestamp
+@@ -1425,6 +1444,8 @@ shell_app_launch (ShellApp           *app,
+   if (discrete_gpu)
+     apply_discrete_gpu_env (context, global);
+ 
++  apply_settings_overlay (context, app->info);
++
+   /* Set LEAVE_DESCRIPTORS_OPEN in order to use an optimized gspawn
+    * codepath. The shell's open file descriptors should be marked CLOEXEC
+    * so that they are automatically closed even with this flag set.

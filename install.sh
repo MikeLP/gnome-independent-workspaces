@@ -9,13 +9,13 @@
 #   ./install.sh --test     also run the headless checks before installing (a few minutes)
 #   ./install.sh --native   build on this system without a container; installs the build
 #                           dependencies system-wide first, asking (scripts/install-build-deps.sh)
+#   PREFIX=<dir>/pmw/usr ./install.sh   install the build there instead of ~/.local/opt/pmw/usr
 #
 # Keep this directory: the session starts session/pmw-gnome-shell from here.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 PREFIX=${PREFIX:-$HOME/.local/opt/pmw/usr}
 DESKTOP_FILE=/usr/share/wayland-sessions/gnome-pmw.desktop
-TARGET_MAJOR=51
 
 die() { echo "install: $*" >&2; exit 1; }
 
@@ -33,12 +33,14 @@ done
 distro=$(. /etc/os-release && echo "${ID}-${VERSION_ID}")
 [ -n "${DISTRO:-}" ] && distro=$DISTRO
 [ -f "$HERE/Containerfile.$distro" ] ||
-    die "unsupported system $distro; supported: Fedora 45, Ubuntu 26.10 (GNOME $TARGET_MAJOR)"
+    die "unsupported system $distro; supported: Fedora 44 and 45, Ubuntu 26.04 LTS and 26.10 (GNOME 50 and 51)"
+# shellcheck source=scripts/gnome-release.sh
+. "$HERE/scripts/gnome-release.sh"
 
 system=$(/usr/bin/gnome-shell --version 2>/dev/null | awk '{print $NF}') ||
     die "gnome-shell is not installed"
-[ "${system%%.*}" = "$TARGET_MAJOR" ] ||
-    die "system gnome-shell is $system; these patches are for GNOME $TARGET_MAJOR"
+[ "${system%%.*}" = "$GNOME_SERIES" ] ||
+    die "system gnome-shell is $system, but the build for $distro is GNOME $GNOME_VERSION"
 if [ -n "$native" ]; then
     for tool in git meson ninja gcc sassc pkg-config; do
         if ! command -v "$tool" >/dev/null; then
@@ -57,9 +59,7 @@ else
     fi
 fi
 
-if [ ! -d "$HERE/src/mutter" ] || [ ! -d "$HERE/src/gnome-shell" ]; then
-    "$HERE/scripts/fetch-sources.sh"
-fi
+"$HERE/scripts/fetch-sources.sh"
 PREFIX="$PREFIX" "$HERE/build.sh" ${native:+--native}
 
 if [ -n "$run_tests" ]; then
@@ -67,7 +67,7 @@ if [ -n "$run_tests" ]; then
         die "the headless checks failed; not installing the session (see the log above)"
 fi
 
-"$HERE/session/install-user-session.sh"
+PREFIX="$PREFIX" "$HERE/session/install-user-session.sh"
 
 if [ -n "${PMW_SKIP_SYSTEM:-}" ]; then
     echo "skipped (PMW_SKIP_SYSTEM): sudo install -m 644 $HERE/session/gnome-pmw.desktop $DESKTOP_FILE"

@@ -1,0 +1,94 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 07:32:38 -0700
+Subject: [PATCH 18/21] workspace-manager: a dragged window follows its
+ monitor's workspace
+
+When the workspace changes while the user drags a window, mutter takes the
+window to the new workspace. Switching one monitor did not: the window
+stayed on the old workspace and disappeared from under the pointer.
+
+Do the same as meta_workspace_activate_with_focus() for a window dragged
+on the monitor that switches, and drop the cached edges of the old
+workspace.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/core/meta-workspace-manager.c | 28 +++++++++++++++++++++++++++-
+ src/core/workspace.c              |  3 ++-
+ 2 files changed, 29 insertions(+), 2 deletions(-)
+
+diff --git a/src/core/meta-workspace-manager.c b/src/core/meta-workspace-manager.c
+index 570c8eaf14f6..bd06dc6ace40 100644
+--- a/src/core/meta-workspace-manager.c
++++ b/src/core/meta-workspace-manager.c
+@@ -1350,6 +1350,8 @@ meta_workspace_manager_activate_workspace_for_monitor (MetaWorkspaceManager *wor
+   gboolean old_workspace_was_active;
+   gboolean workspace_was_active;
+   gboolean old_global_workspace_was_active;
++  MetaWindowDrag *window_drag;
++  MetaWindow *move_window = NULL;
+ 
+   g_return_if_fail (META_IS_WORKSPACE_MANAGER (workspace_manager));
+   g_return_if_fail (META_IS_WORKSPACE (workspace));
+@@ -1379,6 +1381,14 @@ meta_workspace_manager_activate_workspace_for_monitor (MetaWorkspaceManager *wor
+   if (old_workspace == workspace)
+     return;  /* Already active on this monitor */
+ 
++  window_drag =
++    meta_compositor_get_current_window_drag (workspace_manager->display->compositor);
++
++  /* Free any cached pointers to the workspaces's edges from
++   * a current resize or move operation */
++  if (window_drag)
++    meta_window_drag_update_edges (window_drag);
++
+   /* Update the hash table */
+   g_hash_table_replace (workspace_manager->monitor_active_workspaces,
+                         g_object_ref (monitor),
+@@ -1425,6 +1435,19 @@ meta_workspace_manager_activate_workspace_for_monitor (MetaWorkspaceManager *wor
+ 
+   workspace_manager->switch_monitor_index = monitor->number;
+ 
++  /* A window the user is dragging on this monitor comes along, as in
++   * meta_workspace_activate_with_focus(). */
++  if (window_drag &&
++      meta_grab_op_is_moving (meta_window_drag_get_grab_op (window_drag)))
++    move_window = meta_window_drag_get_window (window_drag);
++  if (move_window &&
++      meta_window_get_main_logical_monitor (move_window) != monitor)
++    move_window = NULL;
++
++  if (move_window &&
++      !meta_window_located_on_workspace (move_window, workspace))
++    meta_window_change_workspace (move_window, workspace);
++
+   /* Queue calc_showing for windows on both old and new workspaces */
+   if (old_workspace)
+     meta_workspace_queue_calc_showing (old_workspace);
+@@ -1460,7 +1483,10 @@ meta_workspace_manager_activate_workspace_for_monitor (MetaWorkspaceManager *wor
+       meta_workspace_manager_workspace_switched (workspace_manager, from, to, direction);
+     }
+ 
+-  meta_workspace_focus_default_window (workspace, NULL, timestamp);
++  if (move_window)
++    meta_window_raise (move_window);
++  else
++    meta_workspace_focus_default_window (workspace, NULL, timestamp);
+ 
+   meta_topic (META_DEBUG_WORKAREA,
+               "Activated workspace %d on monitor %p (was %d)",
+diff --git a/src/core/workspace.c b/src/core/workspace.c
+index c2c891b38ad5..6ddb2bd4224c 100644
+--- a/src/core/workspace.c
++++ b/src/core/workspace.c
+@@ -878,7 +878,8 @@ meta_workspace_invalidate_work_area (MetaWorkspace *workspace)
+   /* If we are in the middle of a resize or move operation, we
+    * might have cached pointers to the workspace's edges */
+   if (window_drag &&
+-      workspace == workspace->manager->active_workspace)
++      meta_workspace_manager_is_workspace_active (workspace->manager,
++                                                  workspace))
+     meta_window_drag_update_edges (window_drag);
+ 
+   meta_workspace_clear_logical_monitor_data (workspace);

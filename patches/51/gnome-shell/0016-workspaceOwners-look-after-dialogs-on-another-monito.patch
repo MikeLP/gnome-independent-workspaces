@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 07:32:39 -0700
+Subject: [PATCH 16/18] workspaceOwners: look after dialogs on another monitor
+ than their parent
+
+Dialogs were left out because mutter keeps them on their parent's
+workspace. One that sits on another monitor no longer follows its parent,
+so it has to be brought back like any other window, e.g. after its monitor
+dropped out and returned.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ js/ui/workspaceOwners.js | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/js/ui/workspaceOwners.js b/js/ui/workspaceOwners.js
+index 35aa20b965d8..b2bc4de3e235 100644
+--- a/js/ui/workspaceOwners.js
++++ b/js/ui/workspaceOwners.js
+@@ -228,10 +228,13 @@ class WorkspaceOwners extends Signals.EventEmitter {
+         // monitor moves to that monitor (unless its owner is showing it);
+         // stray windows go to their monitor's current workspace.
+         const windowsByWs = new Map();
++        // Dialogs go along with their parent, unless they are on another
++        // monitor: then they live on that monitor's workspace.
+         for (const actor of global.get_window_actors()) {
+             const win = actor.meta_window;
+             if (!win || win.is_override_redirect() || win.on_all_workspaces ||
+-                win.get_transient_for() || win.get_monitor() < 0)
++                win.get_monitor() < 0 ||
++                win.get_transient_for()?.get_monitor() === win.get_monitor())
+                 continue;
+             const ws = win.get_workspace();
+             if (!ws || ws.index() < 0)

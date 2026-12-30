@@ -1,0 +1,6 @@
+# Build environment for patched mutter + gnome-shell on Fedora 44 (GNOME 50).
+# Used by build.sh; nothing from here is installed on the host.
+FROM registry.fedoraproject.org/fedora:44
+
+COPY scripts/install-build-deps.sh /tmp/
+RUN DISTRO=fedora-44 /tmp/install-build-deps.sh --yes && dnf clean all && rm /tmp/install-build-deps.sh

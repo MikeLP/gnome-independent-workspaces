@@ -1,0 +1,410 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 07:32:38 -0700
+Subject: [PATCH 15/21] window: focus and stacking follow the workspace of the
+ window's monitor
+
+Code that keeps the most recently used order, picks the next window to
+focus or decides whether a window is in view asked for the active
+workspace, which with per-monitor workspaces is the primary monitor's.
+On any other monitor that meant:
+
+ - focusing a window did not make it the most recent one: switching away
+   and back focused another window;
+ - minimizing the focused window moved the focus to the primary monitor;
+ - lowering a window did the same;
+ - a new window opened below the focused one could get ahead of it;
+ - visible windows asking for attention counted as hidden, so the shell
+   showed a "window is ready" notification for them;
+ - an X11 window that maps itself again moved to the primary monitor's
+   workspace and disappeared.
+
+Use the workspace that the window's monitor shows. For a window on all
+workspaces meta_window_get_workspace() returns that one too, and only
+that one may pick it as its default focus window.
+
+meta_display_focus_default_window(), which has no window to go by, takes
+the monitor under the pointer.
+
+Also ignore the per-monitor map in is_workspace_active() when the mode is
+off: it is not updated then, and the first workspace kept the "active"
+property forever.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/core/display.c                        |  6 +--
+ src/core/meta-workspace-manager-private.h |  4 ++
+ src/core/meta-workspace-manager.c         | 30 +++++++++++
+ src/core/window-private.h                 |  4 ++
+ src/core/window.c                         | 65 ++++++++++-------------
+ src/core/workspace.c                      |  8 +++
+ src/x11/events.c                          |  8 +--
+ src/x11/window-x11.c                      |  2 +-
+ 8 files changed, 81 insertions(+), 46 deletions(-)
+
+diff --git a/src/core/display.c b/src/core/display.c
+index 45f8080bd395..8c33e9e0dc4f 100644
+--- a/src/core/display.c
++++ b/src/core/display.c
+@@ -3165,10 +3165,10 @@ meta_display_focus_default_window (MetaDisplay *display,
+                                    guint32      timestamp)
+ {
+   MetaWorkspaceManager *workspace_manager = display->workspace_manager;
++  MetaWorkspace *workspace =
++    meta_workspace_manager_get_current_workspace (workspace_manager);
+ 
+-  meta_workspace_focus_default_window (workspace_manager->active_workspace,
+-                                       NULL,
+-                                       timestamp);
++  meta_workspace_focus_default_window (workspace, NULL, timestamp);
+ }
+ 
+ /**
+diff --git a/src/core/meta-workspace-manager-private.h b/src/core/meta-workspace-manager-private.h
+index a7ea57686a6b..ed184febfd08 100644
+--- a/src/core/meta-workspace-manager-private.h
++++ b/src/core/meta-workspace-manager-private.h
+@@ -74,6 +74,10 @@ void meta_workspace_manager_activate_workspace_for_monitor (MetaWorkspaceManager
+ MetaWorkspace *meta_workspace_manager_get_active_workspace_for_monitor (MetaWorkspaceManager *workspace_manager,
+                                                                         MetaLogicalMonitor   *monitor);
+ 
++/* The workspace the user is working on: with per-monitor workspaces the one
++ * shown on the monitor under the pointer, otherwise the active workspace. */
++MetaWorkspace *meta_workspace_manager_get_current_workspace (MetaWorkspaceManager *workspace_manager);
++
+ GList *meta_workspace_manager_get_monitors_for_workspace (MetaWorkspaceManager *workspace_manager,
+                                                           MetaWorkspace        *workspace);
+ 
+diff --git a/src/core/meta-workspace-manager.c b/src/core/meta-workspace-manager.c
+index c831f91478ab..b07d2b17e3bf 100644
+--- a/src/core/meta-workspace-manager.c
++++ b/src/core/meta-workspace-manager.c
+@@ -1490,6 +1490,32 @@ meta_workspace_manager_get_active_workspace_for_monitor (MetaWorkspaceManager *w
+                              monitor);
+ }
+ 
++MetaWorkspace *
++meta_workspace_manager_get_current_workspace (MetaWorkspaceManager *workspace_manager)
++{
++  if (meta_prefs_get_per_monitor_workspaces ())
++    {
++      MetaContext *context =
++        meta_display_get_context (workspace_manager->display);
++      MetaBackend *backend = meta_context_get_backend (context);
++      MetaLogicalMonitor *monitor =
++        meta_backend_get_current_logical_monitor (backend);
++      MetaWorkspace *workspace = NULL;
++
++      if (monitor)
++        {
++          workspace =
++            meta_workspace_manager_get_active_workspace_for_monitor (workspace_manager,
++                                                                     monitor);
++        }
++
++      if (workspace)
++        return workspace;
++    }
++
++  return workspace_manager->active_workspace;
++}
++
+ /* By its current number. A stale number is normal while monitors are being
+  * reconfigured: a handler of the old layout can still run after a monitor
+  * dropped out. That is no monitor, not a programming error. */
+@@ -1603,6 +1629,10 @@ meta_workspace_manager_is_workspace_active (MetaWorkspaceManager *workspace_mana
+   if (workspace_manager->active_workspace == workspace)
+     return TRUE;
+ 
++  /* The per-monitor map is kept up to date only in that mode. */
++  if (!meta_prefs_get_per_monitor_workspaces ())
++    return FALSE;
++
+   g_hash_table_iter_init (&iter, workspace_manager->monitor_active_workspaces);
+   while (g_hash_table_iter_next (&iter, NULL, &value))
+     {
+diff --git a/src/core/window-private.h b/src/core/window-private.h
+index 2441d4d736ba..ea253eaa16e7 100644
+--- a/src/core/window-private.h
++++ b/src/core/window-private.h
+@@ -683,6 +683,10 @@ gboolean    meta_window_should_be_showing   (MetaWindow  *window);
+ META_EXPORT_TEST
+ gboolean    meta_window_should_show (MetaWindow  *window);
+ 
++/* The workspace on screen where the window is: with per-monitor workspaces
++ * the one its monitor shows, otherwise the active workspace. */
++MetaWorkspace * meta_window_get_active_workspace (MetaWindow *window);
++
+ void        meta_window_update_struts      (MetaWindow  *window);
+ 
+ gboolean    meta_window_geometry_contains_rect (MetaWindow   *window,
+diff --git a/src/core/window.c b/src/core/window.c
+index 669ee9602a8c..42fe993d5cf0 100644
+--- a/src/core/window.c
++++ b/src/core/window.c
+@@ -87,7 +87,6 @@
+ #include "wayland/meta-wayland-surface-private.h"
+ #include "wayland/meta-window-wayland.h"
+ 
+-static MetaWorkspace *meta_window_get_active_workspace (MetaWindow *window);
+ 
+ #ifdef HAVE_XWAYLAND
+ #include "mtk/mtk-x11.h"
+@@ -1891,7 +1890,7 @@ meta_window_should_show_on_workspace (MetaWindow    *window,
+           meta_window_showing_on_its_workspace (window));
+ }
+ 
+-static MetaWorkspace *
++MetaWorkspace *
+ meta_window_get_active_workspace (MetaWindow *window)
+ {
+   MetaWorkspaceManager *workspace_manager = window->display->workspace_manager;
+@@ -2652,7 +2651,6 @@ meta_window_show (MetaWindow *window)
+ static void
+ meta_window_hide (MetaWindow *window)
+ {
+-  MetaWorkspaceManager *workspace_manager = window->display->workspace_manager;
+   gboolean did_hide;
+ 
+   meta_topic (META_DEBUG_WINDOW_STATE,
+@@ -2714,6 +2712,7 @@ meta_window_hide (MetaWindow *window)
+     {
+       MetaWindow *not_this_one = NULL;
+       MetaWorkspace *my_workspace = meta_window_get_workspace (window);
++      MetaWorkspace *active_workspace = meta_window_get_active_workspace (window);
+       guint32 timestamp = meta_display_get_current_time_roundtrip (window->display);
+ 
+       /*
+@@ -2726,11 +2725,11 @@ meta_window_hide (MetaWindow *window)
+        * We also pass in NULL if we are in the process of hiding all non-desktop
+        * windows to avoid unexpected changes to the stacking order.
+        */
+-      if (my_workspace == workspace_manager->active_workspace &&
++      if (my_workspace == active_workspace &&
+           !my_workspace->showing_desktop)
+         not_this_one = window;
+ 
+-      meta_workspace_focus_default_window (workspace_manager->active_workspace,
++      meta_workspace_focus_default_window (active_workspace,
+                                            not_this_one,
+                                            timestamp);
+     }
+@@ -5065,7 +5064,7 @@ void
+ meta_window_focus (MetaWindow  *window,
+                    guint32      timestamp)
+ {
+-  MetaWorkspaceManager *workspace_manager = window->display->workspace_manager;
++  MetaWorkspace *active_workspace;
+   MetaWindow *modal_transient;
+   MetaBackend *backend;
+   ClutterStage *stage;
+@@ -5159,10 +5158,10 @@ meta_window_focus (MetaWindow  *window,
+    * list only if the window is actually on the active
+    * workspace.
+    */
+-  if (workspace_manager->active_workspace &&
+-      meta_window_located_on_workspace (window,
+-                                        workspace_manager->active_workspace))
+-    meta_window_make_most_recent (window, workspace_manager->active_workspace);
++  active_workspace = meta_window_get_active_workspace (window);
++  if (active_workspace &&
++      meta_window_located_on_workspace (window, active_workspace))
++    meta_window_make_most_recent (window, active_workspace);
+ 
+   backend = backend_from_window (window);
+   stage = CLUTTER_STAGE (meta_backend_get_stage (backend));
+@@ -5564,7 +5563,7 @@ static gboolean
+ lower_window_and_transients (MetaWindow *window,
+                              gpointer    user_data)
+ {
+-  MetaWorkspaceManager *workspace_manager = window->display->workspace_manager;
++  MetaWorkspace *active_workspace = meta_window_get_active_workspace (window);
+ 
+   meta_window_lower (window);
+ 
+@@ -5576,23 +5575,19 @@ lower_window_and_transients (MetaWindow *window,
+        * Do extra sanity checks to avoid possible race conditions.
+        * (Borrowed from window.c.)
+        */
+-      if (workspace_manager->active_workspace &&
+-          meta_window_located_on_workspace (window,
+-                                            workspace_manager->active_workspace))
++      if (active_workspace &&
++          meta_window_located_on_workspace (window, active_workspace))
+         {
+           GList *link;
+-          link = g_list_find (workspace_manager->active_workspace->mru_list,
+-                              window);
++          link = g_list_find (active_workspace->mru_list, window);
+           g_assert (link);
+ 
+-          workspace_manager->active_workspace->mru_list =
+-            g_list_remove_link (workspace_manager->active_workspace->mru_list,
+-                                link);
++          active_workspace->mru_list =
++            g_list_remove_link (active_workspace->mru_list, link);
+           g_list_free (link);
+ 
+-          workspace_manager->active_workspace->mru_list =
+-            g_list_append (workspace_manager->active_workspace->mru_list,
+-                           window);
++          active_workspace->mru_list =
++            g_list_append (active_workspace->mru_list, window);
+         }
+     }
+ 
+@@ -5603,15 +5598,13 @@ void
+ meta_window_lower_with_transients (MetaWindow *window,
+                                    uint32_t    timestamp)
+ {
+-  MetaWorkspaceManager *workspace_manager = window->display->workspace_manager;
+-
+   lower_window_and_transients (window, NULL);
+ 
+   /* Rather than try to figure that out whether we just lowered
+    * the focus window, assume that's always the case. (Typically,
+    * this will be invoked via keyboard action or by a mouse action;
+    * in either case the window or a modal child will have been focused.) */
+-  meta_workspace_focus_default_window (workspace_manager->active_workspace,
++  meta_workspace_focus_default_window (meta_window_get_active_workspace (window),
+                                        NULL,
+                                        timestamp);
+ }
+@@ -6564,12 +6557,12 @@ ensure_mru_position_after (MetaWindow *window,
+    * map.
+    */
+ 
+-  MetaWorkspaceManager *workspace_manager = window->display->workspace_manager;
++  MetaWorkspace *active_workspace = meta_window_get_active_workspace (window);
+   GList *active_mru_list;
+   GList *window_position;
+   GList *after_this_one_position;
+ 
+-  active_mru_list         = workspace_manager->active_workspace->mru_list;
++  active_mru_list         = active_workspace->mru_list;
+   window_position         = g_list_find (active_mru_list, window);
+   after_this_one_position = g_list_find (active_mru_list, after_this_one);
+ 
+@@ -6582,12 +6575,11 @@ ensure_mru_position_after (MetaWindow *window,
+ 
+   if (g_list_length (window_position) > g_list_length (after_this_one_position))
+     {
+-      workspace_manager->active_workspace->mru_list =
+-        g_list_delete_link (workspace_manager->active_workspace->mru_list,
+-                            window_position);
++      active_workspace->mru_list =
++        g_list_delete_link (active_workspace->mru_list, window_position);
+ 
+-      workspace_manager->active_workspace->mru_list =
+-        g_list_insert_before (workspace_manager->active_workspace->mru_list,
++      active_workspace->mru_list =
++        g_list_insert_before (active_workspace->mru_list,
+                               after_this_one_position->next,
+                               window);
+     }
+@@ -6729,13 +6721,12 @@ meta_window_get_stable_sequence (MetaWindow *window)
+ void
+ meta_window_set_demands_attention (MetaWindow *window)
+ {
+-  MetaWorkspaceManager *workspace_manager = window->display->workspace_manager;
+   MtkRectangle candidate_rect, other_rect;
+   GList *stack = window->display->stack->sorted;
+   MetaWindow *other_window;
+   gboolean obscured = FALSE;
+ 
+-  MetaWorkspace *workspace = workspace_manager->active_workspace;
++  MetaWorkspace *workspace = meta_window_get_active_workspace (window);
+ 
+   if (window->wm_state_demands_attention)
+     return;
+@@ -6888,17 +6879,15 @@ meta_window_get_window_type (MetaWindow *window)
+  * Gets the [class@Meta.Workspace] that the window is currently displayed on.
+  *
+  * If the window is on all workspaces, returns the currently active
+- * workspace.
++ * workspace (with per-monitor workspaces, that of the window's monitor).
+  *
+  * Return value: (transfer none): the #MetaWorkspace for the window
+  */
+ MetaWorkspace *
+ meta_window_get_workspace (MetaWindow *window)
+ {
+-  MetaWorkspaceManager *workspace_manager = window->display->workspace_manager;
+-
+   if (window->on_all_workspaces)
+-    return workspace_manager->active_workspace;
++    return meta_window_get_active_workspace (window);
+   else
+     return window->workspace;
+ }
+diff --git a/src/core/workspace.c b/src/core/workspace.c
+index 8f05193639da..d540ce02ad82 100644
+--- a/src/core/workspace.c
++++ b/src/core/workspace.c
+@@ -1507,6 +1507,14 @@ static gboolean
+ is_focusable (MetaWindow    *window,
+               MetaWorkspace *workspace)
+ {
++  /* A window on all workspaces is in the list of every workspace. With
++   * per-monitor workspaces only the one its monitor shows may focus it, or
++   * emptying one monitor would move the focus to another one. */
++  if (meta_prefs_get_per_monitor_workspaces () &&
++      window->on_all_workspaces &&
++      meta_window_get_active_workspace (window) != workspace)
++    return FALSE;
++
+   return !window->unmanaging &&
+          window->unmaps_pending == 0 &&
+          window->type != META_WINDOW_DOCK &&
+diff --git a/src/x11/events.c b/src/x11/events.c
+index 96978dc82b29..4491b9dc8b9d 100644
+--- a/src/x11/events.c
++++ b/src/x11/events.c
+@@ -963,7 +963,7 @@ handle_input_xevent (MetaX11Display *x11_display,
+                           "Focus got set to None, probably due to "
+                           "brain-damage in the X protocol (see bug "
+                           "125492).  Setting the default focus window.");
+-              meta_workspace_focus_default_window (workspace_manager->active_workspace,
++              meta_workspace_focus_default_window (meta_workspace_manager_get_current_workspace (workspace_manager),
+                                                    NULL,
+                                                    meta_x11_display_get_current_time_roundtrip (x11_display));
+             }
+@@ -975,7 +975,7 @@ handle_input_xevent (MetaX11Display *x11_display,
+                           "Focus got set to root window, probably due to "
+                           "gnome-session logout dialog usage (see bug "
+                           "153220).  Setting the default focus window.");
+-              meta_workspace_focus_default_window (workspace_manager->active_workspace,
++              meta_workspace_focus_default_window (meta_workspace_manager_get_current_workspace (workspace_manager),
+                                                    NULL,
+                                                    meta_x11_display_get_current_time_roundtrip (x11_display));
+             }
+@@ -1484,14 +1484,14 @@ handle_other_xevent (MetaX11Display *x11_display,
+           if (window->minimized && !frame_was_receiver)
+             {
+               meta_window_unminimize (window);
+-              if (window->workspace != workspace_manager->active_workspace)
++              if (window->workspace != meta_window_get_active_workspace (window))
+                 {
+                   meta_topic (META_DEBUG_X11,
+                               "Changing workspace due to MapRequest "
+                               "mapped = %d minimized = %d",
+                               window->mapped, window->minimized);
+                   meta_window_change_workspace (window,
+-                                                workspace_manager->active_workspace);
++                                                meta_window_get_active_workspace (window));
+                 }
+             }
+         }
+diff --git a/src/x11/window-x11.c b/src/x11/window-x11.c
+index d7dda58b7e14..b409346fb2c9 100644
+--- a/src/x11/window-x11.c
++++ b/src/x11/window-x11.c
+@@ -911,7 +911,7 @@ maybe_focus_default_window (MetaDisplay *display,
+   if (not_this_one && not_this_one->workspace)
+     workspace = not_this_one->workspace;
+   else
+-    workspace = display->workspace_manager->active_workspace;
++    workspace = meta_workspace_manager_get_current_workspace (display->workspace_manager);
+ 
+    /* Go through all the focusable windows and try to focus them
+     * in order, waiting for a delay. The first one that replies to

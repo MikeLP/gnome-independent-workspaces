@@ -9,8 +9,8 @@
 #   ./build.sh clean           wipe build dirs and the prefix, then build (also with --native)
 #
 # The container is the same distribution and release as the host (Containerfile.<distro>),
-# so the binaries link against the host's own libraries. Supported: fedora-45, ubuntu-26.10.
-# DISTRO=<id>-<version> overrides the detection. PREFIX defaults to ~/.local/opt/pmw/usr,
+# so the binaries link against the host's own libraries. Supported: those with a Containerfile.
+# DISTRO=<id>-<version> overrides the detection, SRC= builds sources in another directory. PREFIX defaults to ~/.local/opt/pmw/usr,
 # which session/pmw-gnome-shell expects.
 set -euo pipefail
 
@@ -30,6 +30,7 @@ if [ -z "${DISTRO:-}" ]; then
     # shellcheck source=/dev/null
     DISTRO=$(. /etc/os-release && echo "${ID}-${VERSION_ID}")
 fi
+SRC=$(realpath -m "${SRC:-$HERE/src}")
 CONTAINERFILE="$HERE/Containerfile.$DISTRO"
 supported=$(cd "$HERE" && ls Containerfile.* | sed 's/^Containerfile\.//' | paste -sd' ')
 if [ ! -f "$CONTAINERFILE" ]; then
@@ -61,8 +62,8 @@ if [ "$ENGINE" = docker ] &&
     run_opts+=(--user "$(id -u):$(id -g)" -e HOME=/tmp)
 fi
 
-if [ ! -d "$HERE/src/mutter" ] || [ ! -d "$HERE/src/gnome-shell" ]; then
-    echo "no sources: run scripts/fetch-sources.sh first" >&2
+if [ ! -d "$SRC/mutter" ] || [ ! -d "$SRC/gnome-shell" ]; then
+    echo "no sources in $SRC: run scripts/fetch-sources.sh first" >&2
     exit 1
 fi
 
@@ -99,13 +100,13 @@ if [ -n "$clean" ]; then
         echo "clean: PREFIX must look like <dir>/pmw/usr; not wiping $(dirname "$PREFIX")" >&2
         exit 1
     fi
-    rm -rf "$HERE/src/mutter/$BUILD_DIR" "$HERE/src/gnome-shell/$BUILD_DIR"
+    rm -rf "$SRC/mutter/$BUILD_DIR" "$SRC/gnome-shell/$BUILD_DIR"
     mkdir -p "$(dirname "$PREFIX")"
     find "$(dirname "$PREFIX")" -mindepth 1 -delete 2>/dev/null || true
 fi
 mkdir -p "$PREFIX"
 
-export PREFIX HERE JOBS BUILD_DIR
+export PREFIX HERE SRC JOBS BUILD_DIR
 if [ -n "$native" ]; then
     "$HERE/scripts/build-steps.sh" ||
         { echo "missing dependencies? scripts/install-build-deps.sh installs them" >&2; exit 1; }
@@ -114,6 +115,6 @@ fi
 
 # Same paths inside and outside, so every path baked into the binaries is right on the host.
 "$ENGINE" run "${run_opts[@]}" \
-    -v "$HERE:$HERE" -v "$(dirname "$PREFIX"):$(dirname "$PREFIX")" \
-    -e PREFIX -e HERE -e JOBS -e BUILD_DIR \
+    -v "$HERE:$HERE" -v "$SRC:$SRC" -v "$(dirname "$PREFIX"):$(dirname "$PREFIX")" \
+    -e PREFIX -e HERE -e SRC -e JOBS -e BUILD_DIR \
     "$IMAGE" bash "$HERE/scripts/build-steps.sh"

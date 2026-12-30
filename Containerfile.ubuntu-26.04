@@ -1,0 +1,7 @@
+# Build environment for patched mutter + gnome-shell on Ubuntu 26.04 LTS (GNOME 50).
+# Used by build.sh; nothing from here is installed on the host.
+FROM docker.io/library/ubuntu:26.04
+
+COPY scripts/install-build-deps.sh /tmp/
+RUN DISTRO=ubuntu-26.04 /tmp/install-build-deps.sh --yes && \
+    rm -rf /var/lib/apt/lists/* /tmp/install-build-deps.sh

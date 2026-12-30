@@ -1,0 +1,332 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 07:32:39 -0700
+Subject: [PATCH 13/18] Per-monitor: switchers, screenshots and apps see every
+ monitor
+
+These asked for the active workspace, which with per-monitor workspaces is
+the primary monitor's, and so missed windows in plain view on the others:
+
+ - the window switchers limited to the current workspace (the default for
+   switch-windows and cycle-windows) listed only the primary monitor's
+   windows, as did the app switcher with that option;
+ - the window picker of the screenshot tool offered nothing on another
+   monitor;
+ - clicking a running app preferred its window on the primary monitor to
+   the one used last on another monitor;
+ - cycling through the windows of another monitor (cycle-windows) took the
+   chosen one through the primary monitor's workspace.
+
+Ask for each window whether the workspace its monitor shows is its own.
+
+Also put a doc comment back above createWorkspacesAdjustment().
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ js/ui/altTab.js        | 72 +++++++++++++++++++++++-------------------
+ js/ui/main.js          | 37 +++++++++++++++-------
+ js/ui/screenshot.js    |  4 +--
+ js/ui/windowManager.js |  4 +--
+ src/shell-app.c        | 34 ++++++++++----------
+ 5 files changed, 85 insertions(+), 66 deletions(-)
+
+diff --git a/js/ui/altTab.js b/js/ui/altTab.js
+index 1a6c705034df..e90f3984ee4f 100644
+--- a/js/ui/altTab.js
++++ b/js/ui/altTab.js
+@@ -60,6 +60,31 @@ function getWindows(workspace) {
+     }).filter((w, i, a) => !w.skip_taskbar && a.indexOf(w) === i);
+ }
+ 
++/**
++ * The windows of the current workspace. With per-monitor workspaces every
++ * monitor shows a workspace of its own; the user sees the windows of all of
++ * them, as on one workspace that spans all monitors.
++ *
++ * @returns {Meta.Window[]}
++ */
++function getCurrentWorkspaceWindows() {
++    if (!Meta.prefs_get_per_monitor_workspaces?.())
++        return getWindows(global.workspace_manager.get_active_workspace());
++
++    const windows = getWindows(null).filter(
++        w => Main.isOnVisibleWorkspace(w) || w.demands_attention);
++
++    // Across workspaces the list is sorted by the time the user last used a
++    // window. One that got focus by switching workspaces may not be first,
++    // but the switchers start from the focused window.
++    const {focusWindow} = global.display;
++    const focused = windows.findIndex(
++        w => w === focusWindow || w === focusWindow?.get_transient_for());
++    if (focused > 0)
++        windows.unshift(...windows.splice(focused, 1));
++    return windows;
++}
++
+ export const AppSwitcherPopup = GObject.registerClass(
+ class AppSwitcherPopup extends SwitcherPopup.SwitcherPopup {
+     _init() {
+@@ -514,7 +539,9 @@ const CyclerPopup = GObject.registerClass({
+         const window = this._items[this._selectedIndex];
+         const ws = window.get_workspace();
+         const workspaceManager = global.workspace_manager;
+-        const activeWs = workspaceManager.get_active_workspace();
++        const activeWs = Meta.prefs_get_per_monitor_workspaces?.()
++            ? workspaceManager.get_active_workspace_for_monitor_index(window.get_monitor())
++            : workspaceManager.get_active_workspace();
+ 
+         if (window.minimized) {
+             Main.wm.skipNextEffect(window.get_compositor_private());
+@@ -555,12 +582,8 @@ class GroupCyclerPopup extends CyclerPopup {
+         const app = Shell.WindowTracker.get_default().focus_app;
+         let appWindows = app?.get_windows() ?? [];
+ 
+-        if (this._settings.get_boolean('current-workspace-only')) {
+-            const workspaceManager = global.workspace_manager;
+-            const workspace = workspaceManager.get_active_workspace();
+-            appWindows = appWindows.filter(
+-                window => window.located_on_workspace(workspace));
+-        }
++        if (this._settings.get_boolean('current-workspace-only'))
++            appWindows = appWindows.filter(window => Main.isOnVisibleWorkspace(window));
+ 
+         return appWindows;
+     }
+@@ -591,15 +614,9 @@ class WindowSwitcherPopup extends SwitcherPopup.SwitcherPopup {
+     }
+ 
+     _getWindowList() {
+-        let workspace = null;
+-
+-        if (this._settings.get_boolean('current-workspace-only')) {
+-            const workspaceManager = global.workspace_manager;
+-
+-            workspace = workspaceManager.get_active_workspace();
+-        }
+-
+-        return getWindows(workspace);
++        return this._settings.get_boolean('current-workspace-only')
++            ? getCurrentWorkspaceWindows()
++            : getWindows(null);
+     }
+ 
+     _closeWindow(windowIndex) {
+@@ -643,15 +660,9 @@ class WindowCyclerPopup extends CyclerPopup {
+     }
+ 
+     _getWindows() {
+-        let workspace = null;
+-
+-        if (this._settings.get_boolean('current-workspace-only')) {
+-            const workspaceManager = global.workspace_manager;
+-
+-            workspace = workspaceManager.get_active_workspace();
+-        }
+-
+-        return getWindows(workspace);
++        return this._settings.get_boolean('current-workspace-only')
++            ? getCurrentWorkspaceWindows()
++            : getWindows(null);
+     }
+ 
+     _keyPressHandler(keysym, action) {
+@@ -703,14 +714,9 @@ class AppSwitcher extends SwitcherPopup.SwitcherList {
+         const windowTracker = Shell.WindowTracker.get_default();
+         const settings = new Gio.Settings({schema_id: 'org.gnome.shell.app-switcher'});
+ 
+-        let workspace = null;
+-        if (settings.get_boolean('current-workspace-only')) {
+-            const workspaceManager = global.workspace_manager;
+-
+-            workspace = workspaceManager.get_active_workspace();
+-        }
+-
+-        const allWindows = getWindows(workspace);
++        const allWindows = settings.get_boolean('current-workspace-only')
++            ? getCurrentWorkspaceWindows()
++            : getWindows(null);
+ 
+         // Construct the AppIcons, add to the popup
+         for (let i = 0; i < apps.length; i++) {
+diff --git a/js/ui/main.js b/js/ui/main.js
+index 550f8716fc3e..90bee4d429fa 100644
+--- a/js/ui/main.js
++++ b/js/ui/main.js
+@@ -544,17 +544,6 @@ function _loadWorkspacesAdjustment() {
+     _workspaceAdjustmentRegistry = new AdjustmentRegistry();
+ }
+ 
+-/**
+- * Creates an adjustment that has its lower, upper, and value
+- * properties set for the number of available workspaces. Consumers
+- * of the returned adjustment must only change the 'value' property,
+- * and only that.
+- *
+- * @param {Clutter.Actor} actor
+- *
+- * @returns {St.Adjustment} - an adjustment representing the
+- * current workspaces layout
+- */
+ /**
+  * Per-monitor workspaces: index of the workspace shown on @monitorIndex.
+  * Without per-monitor workspaces (or for an unknown monitor) this is the
+@@ -573,6 +562,21 @@ export function getActiveWorkspaceIndexForMonitor(monitorIndex) {
+     return workspaceManager.get_active_workspace_index();
+ }
+ 
++/**
++ * Whether @window is on a workspace that is on screen: with per-monitor
++ * workspaces the one that its own monitor shows, otherwise the active one.
++ *
++ * @param {Meta.Window} window
++ * @returns {boolean}
++ */
++export function isOnVisibleWorkspace(window) {
++    const {workspaceManager} = global;
++    const workspace = Meta.prefs_get_per_monitor_workspaces?.()
++        ? workspaceManager.get_active_workspace_for_monitor_index(window.get_monitor())
++        : workspaceManager.get_active_workspace();
++    return window.located_on_workspace(workspace);
++}
++
+ /**
+  * Per-monitor workspaces: like createWorkspacesAdjustment(), but its value
+  * follows the workspace shown on one monitor instead of the global one.
+@@ -643,6 +647,17 @@ export function createMonitorWorkspacesAdjustment(actor, monitorIndex, {local =
+     return adjustment;
+ }
+ 
++/**
++ * Creates an adjustment that has its lower, upper, and value
++ * properties set for the number of available workspaces. Consumers
++ * of the returned adjustment must only change the 'value' property,
++ * and only that.
++ *
++ * @param {Clutter.Actor} actor
++ *
++ * @returns {St.Adjustment} - an adjustment representing the
++ * current workspaces layout
++ */
+ export function createWorkspacesAdjustment(actor) {
+     const adjustment = new St.Adjustment({actor});
+ 
+diff --git a/js/ui/screenshot.js b/js/ui/screenshot.js
+index 02560b98f5d0..d4007e8fc6ca 100644
+--- a/js/ui/screenshot.js
++++ b/js/ui/screenshot.js
+@@ -1186,10 +1186,8 @@ class UIWindowSelector extends St.Widget {
+     capture() {
+         for (const actor of global.get_window_actors()) {
+             const window = actor.metaWindow;
+-            const workspaceManager = global.workspace_manager;
+-            const activeWorkspace = workspaceManager.get_active_workspace();
+             if (window.is_override_redirect() ||
+-                !window.located_on_workspace(activeWorkspace) ||
++                !Main.isOnVisibleWorkspace(window) ||
+                 window.get_monitor() !== this._monitorIndex)
+                 continue;
+ 
+diff --git a/js/ui/windowManager.js b/js/ui/windowManager.js
+index cb9a032096a0..26c5d87160e2 100644
+--- a/js/ui/windowManager.js
++++ b/js/ui/windowManager.js
+@@ -1057,10 +1057,8 @@ export class WindowManager {
+     _switchApp() {
+         const windows = global.get_window_actors().filter(actor => {
+             const win = actor.metaWindow;
+-            const workspaceManager = global.workspace_manager;
+-            const activeWorkspace = workspaceManager.get_active_workspace();
+             return !win.is_override_redirect() &&
+-                    win.located_on_workspace(activeWorkspace);
++                    Main.isOnVisibleWorkspace(win);
+         });
+ 
+         if (windows.length === 0)
+diff --git a/src/shell-app.c b/src/shell-app.c
+index 9e6a81b6fa93..ff9699906ec1 100644
+--- a/src/shell-app.c
++++ b/src/shell-app.c
+@@ -10,6 +10,7 @@
+ #include <glib/gstdio.h>
+ #include <systemd/sd-journal.h>
+ 
++#include <meta/prefs.h>
+ #include <meta/display.h>
+ #include <meta/meta-context.h>
+ #include <meta/meta-workspace-manager.h>
+@@ -351,14 +352,24 @@ find_most_recent_transient_on_same_workspace (MetaDisplay *display,
+   return result;
+ }
+ 
++/* The workspace on screen where @window is: with per-monitor workspaces the
++ * one its monitor shows, otherwise the active workspace. */
+ static MetaWorkspace *
+-get_active_workspace (void)
++get_active_workspace_for_window (MetaWindow *window)
+ {
+   ShellGlobal *global = shell_global_get ();
+   MetaDisplay *display = shell_global_get_display (global);
+   MetaWorkspaceManager *workspace_manager =
+     meta_display_get_workspace_manager (display);
+ 
++  if (meta_prefs_get_per_monitor_workspaces ())
++    {
++      int monitor = meta_window_get_monitor (window);
++
++      return meta_workspace_manager_get_active_workspace_for_monitor_index (workspace_manager,
++                                                                            monitor);
++    }
++
+   return meta_workspace_manager_get_active_workspace (workspace_manager);
+ }
+ 
+@@ -396,7 +407,7 @@ shell_app_activate_window (ShellApp     *app,
+       GSList *windows_reversed, *iter;
+       ShellGlobal *global = shell_global_get ();
+       MetaDisplay *display = shell_global_get_display (global);
+-      MetaWorkspace *active = get_active_workspace ();
++      MetaWorkspace *active = get_active_workspace_for_window (window);
+       MetaWorkspace *workspace = meta_window_get_workspace (window);
+       guint32 last_user_timestamp = meta_display_get_last_user_time (display);
+       MetaWindow *most_recent_transient;
+@@ -715,24 +726,17 @@ shell_app_get_state (ShellApp *app)
+   return app->state;
+ }
+ 
+-typedef struct {
+-  ShellApp *app;
+-  MetaWorkspace *active_workspace;
+-} CompareWindowsData;
+-
+ static int
+ shell_app_compare_windows (gconstpointer   a,
+-                           gconstpointer   b,
+-                           gpointer        datap)
++                           gconstpointer   b)
+ {
+   MetaWindow *win_a = (gpointer)a;
+   MetaWindow *win_b = (gpointer)b;
+-  CompareWindowsData *data = datap;
+   gboolean ws_a, ws_b;
+   gboolean vis_a, vis_b;
+ 
+-  ws_a = meta_window_get_workspace (win_a) == data->active_workspace;
+-  ws_b = meta_window_get_workspace (win_b) == data->active_workspace;
++  ws_a = meta_window_get_workspace (win_a) == get_active_workspace_for_window (win_a);
++  ws_b = meta_window_get_workspace (win_b) == get_active_workspace_for_window (win_b);
+ 
+   if (ws_a && !ws_b)
+     return -1;
+@@ -772,10 +776,8 @@ shell_app_get_windows (ShellApp *app)
+ 
+   if (app->running_state->window_sort_stale)
+     {
+-      CompareWindowsData data;
+-      data.app = app;
+-      data.active_workspace = get_active_workspace ();
+-      app->running_state->windows = g_slist_sort_with_data (app->running_state->windows, shell_app_compare_windows, &data);
++      app->running_state->windows = g_slist_sort (app->running_state->windows,
++                                                  shell_app_compare_windows);
+       app->running_state->window_sort_stale = FALSE;
+     }
+ 

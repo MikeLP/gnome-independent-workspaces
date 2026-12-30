@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 07:32:38 -0700
+Subject: [PATCH 16/21] stack: with per-monitor workspaces, match tiled windows
+ on every monitor
+
+Two windows tiled side by side are linked, so that resizing one resizes
+the other. The links were only updated for the windows of the active
+workspace, the primary monitor's, so windows tiled on another monitor
+were never linked.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/core/stack.c | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/src/core/stack.c b/src/core/stack.c
+index 95c6d61add9a..a369a89cc6cb 100644
+--- a/src/core/stack.c
++++ b/src/core/stack.c
+@@ -359,6 +359,12 @@ meta_stack_update_window_tile_matches (MetaStack     *stack,
+   if (stack->freeze_count > 0)
+     return;
+ 
++  /* Callers pass the active workspace. With per-monitor workspaces each
++   * monitor shows its own, so go through all windows; a match is always on
++   * the same workspace and monitor anyway. */
++  if (meta_prefs_get_per_monitor_workspaces ())
++    workspace = NULL;
++
+   windows = meta_stack_list_windows (stack, workspace);
+   tmp = windows;
+   while (tmp)

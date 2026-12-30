@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 07:32:39 -0700
+Subject: [PATCH 14/18] panel: no workspace bar on the lock screen
+
+The bar of the other monitors stayed on screen on top of the lock screen,
+with that monitor's number of workspaces.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ js/ui/panel.js | 14 ++++++++++++++
+ 1 file changed, 14 insertions(+)
+
+diff --git a/js/ui/panel.js b/js/ui/panel.js
+index 42747b9dbf5f..617dea4295e4 100644
+--- a/js/ui/panel.js
++++ b/js/ui/panel.js
+@@ -238,10 +238,24 @@ class SecondaryMonitorBar extends St.Widget {
+             'hiding', () => this.remove_style_pseudo_class('overview'),
+             this);
+ 
++        // The lock screen has no workspaces. The bar is stacked above it, so
++        // make it disappear, but keep its place: hiding it would resize the
++        // maximized windows on this monitor at every lock and unlock.
++        Main.sessionMode.connectObject('updated',
++            () => this._updateSessionMode(), this);
++        this._updateSessionMode();
++
+         this.set_position(monitor.x, monitor.y);
+         this.width = monitor.width;
+     }
+ 
++    _updateSessionMode() {
++        const {hasWorkspaces} = Main.sessionMode;
++        this.opacity = hasWorkspaces ? 255 : 0;
++        this.reactive = hasWorkspaces;
++        this._button.reactive = hasWorkspaces;
++    }
++
+     get monitorIndex() {
+         return this._monitorIndex;
+     }

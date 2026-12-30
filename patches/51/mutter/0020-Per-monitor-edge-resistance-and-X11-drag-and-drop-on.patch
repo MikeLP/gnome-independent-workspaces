@@ -1,0 +1,62 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 07:32:38 -0700
+Subject: [PATCH 20/21] Per-monitor: edge resistance and X11 drag and drop on
+ every monitor
+
+Both looked for windows on the active workspace, the primary monitor's.
+On another monitor a dragged window snapped to the edges of windows that
+are not there and not to the visible ones, and something dragged from an
+X11 app could not be dropped on a Wayland window.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/compositor/edge-resistance.c | 12 ++++++++----
+ src/wayland/meta-xwayland-dnd.c  |  3 ++-
+ 2 files changed, 10 insertions(+), 5 deletions(-)
+
+diff --git a/src/compositor/edge-resistance.c b/src/compositor/edge-resistance.c
+index 3dc6a336fbc8..ff85ba1a7f25 100644
+--- a/src/compositor/edge-resistance.c
++++ b/src/compositor/edge-resistance.c
+@@ -904,8 +904,7 @@ compute_resistance_and_snapping_edges (MetaWindowDrag *window_drag)
+   GSList *rem_windows, *rem_win_stacking;
+   MetaWindow *window = meta_window_drag_get_window (window_drag);
+   MetaDisplay *display = window->display;
+-  MetaWorkspaceManager *workspace_manager = display->workspace_manager;
+-  MetaWorkspace *active_workspace = workspace_manager->active_workspace;
++  MetaWorkspace *active_workspace = meta_window_get_active_workspace (window);
+ 
+   meta_topic (META_DEBUG_WINDOW_OPS,
+               "Computing edges to resist-movement or snap-to for %s.",
+@@ -917,9 +916,14 @@ compute_resistance_and_snapping_edges (MetaWindowDrag *window_drag)
+   meta_workspace_ensure_work_areas_validated (active_workspace);
+ 
+   /*
+-   * 1st: Get the list of relevant windows, from bottom to top
++   * 1st: Get the list of relevant windows, from bottom to top. With
++   * per-monitor workspaces those are on several workspaces; windows that
++   * are not showing are skipped below.
+    */
+-  stacked_windows = meta_stack_list_windows (display->stack, active_workspace);
++  stacked_windows =
++    meta_stack_list_windows (display->stack,
++                             meta_prefs_get_per_monitor_workspaces ()
++                             ? NULL : active_workspace);
+ 
+   /*
+    * 2nd: we need to separate that stacked list into a list of windows that
+diff --git a/src/wayland/meta-xwayland-dnd.c b/src/wayland/meta-xwayland-dnd.c
+index 6782cc4ae561..aaea35fa0be9 100644
+--- a/src/wayland/meta-xwayland-dnd.c
++++ b/src/wayland/meta-xwayland-dnd.c
+@@ -780,7 +780,8 @@ pick_drop_surface (MetaWaylandCompositor *compositor,
+   MetaContext *context = meta_wayland_compositor_get_context (compositor);
+   MetaDisplay *display = meta_context_get_display (context);
+   MetaWorkspaceManager *workspace_manager = display->workspace_manager;
+-  MetaWorkspace *workspace = workspace_manager->active_workspace;
++  MetaWorkspace *workspace =
++    meta_workspace_manager_get_current_workspace (workspace_manager);
+   MetaWindow *focus_window = NULL;
+   graphene_point_t pos;
+ 

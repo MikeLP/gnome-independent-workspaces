@@ -12,7 +12,12 @@
 # Run it from the stock GNOME session, not from the session it removes.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
-PREFIX=${PREFIX:-$HOME/.local/opt/pmw/usr}
+UNIT=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/org.gnome.Shell.PMW.service
+if [ -z "${PREFIX:-}" ]; then
+    # Where the session was installed to (PREFIX= of install.sh).
+    PREFIX=$(sed -n 's/^Environment="PMW_PREFIX=\(.*\)"$/\1/p' "$UNIT" 2>/dev/null | sed 's/%%/%/g')
+    PREFIX=${PREFIX:-$HOME/.local/opt/pmw/usr}
+fi
 DESKTOP_FILE=/usr/share/wayland-sessions/gnome-pmw.desktop
 
 if pgrep -u "$(id -u)" -f "^$PREFIX/bin/gnome-shell" >/dev/null && [ -z "${PMW_FORCE:-}" ]; then
@@ -62,9 +67,9 @@ if [ "${1:-}" != --keep-build ]; then
     else
         echo "PREFIX $PREFIX is not <dir>/pmw/usr; remove it yourself if it holds only this build" >&2
     fi
-    native_build=$(ls -d "$HERE"/src/mutter/build-*-native 2>/dev/null || true)
+    native_build=$(ls -d "$HERE"/src*/mutter/build-*-native 2>/dev/null || true)
     # Only meson build directories: gnome-shell's sources have a build-aux/ of their own.
-    for dir in "$HERE"/src/mutter/build-* "$HERE"/src/gnome-shell/build-*; do
+    for dir in "$HERE"/src*/mutter/build-* "$HERE"/src*/gnome-shell/build-*; do
         if [ -d "$dir/meson-private" ]; then
             rm -rf "$dir"
         fi

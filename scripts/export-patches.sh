@@ -1,28 +1,30 @@
 #!/usr/bin/env bash
-# Write the commits in src/mutter and src/gnome-shell back to patches/ as a git format-patch
-# series (replacing what is there). The base is the GNOME release the sources were fetched
-# at, GNOME_VERSION (default 51.2), or the first commit of a shallow clone if that tag is
-# missing. Commit in src/<project> first; see CONTRIBUTING.md.
+# Write the commits in src/mutter and src/gnome-shell back to patches/<GNOME series>/ as a git
+# format-patch series (replacing what is there). The base is the GNOME release the sources were
+# fetched at: the release tag in them, or GNOME_VERSION. Commit in src/<project> first; see
+# CONTRIBUTING.md.
 #   scripts/export-patches.sh
+#   SRC=src-50 scripts/export-patches.sh    another series, fetched into another directory
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")/.." && pwd)
-VERSION=${GNOME_VERSION:-51.2}
+SRC=${SRC:-$HERE/src}
 
 for project in mutter gnome-shell; do
-    src="$HERE/src/$project"
+    src="$SRC/$project"
     [ -d "$src/.git" ] || { echo "no $src: run scripts/fetch-sources.sh first" >&2; exit 1; }
     if [ -n "$(git -C "$src" status --porcelain --untracked-files=no)" ]; then
         echo "$src has uncommitted changes; commit them first" >&2
         exit 1
     fi
-    if git -C "$src" rev-parse -q --verify "refs/tags/$VERSION" >/dev/null; then
-        base=$VERSION
-    else
-        base=$(git -C "$src" rev-list --max-parents=0 HEAD | tail -1)
+    version=${GNOME_VERSION:-$(git -C "$src" describe --tags --abbrev=0 HEAD 2>/dev/null || true)}
+    if ! git -C "$src" merge-base --is-ancestor "refs/tags/$version" HEAD 2>/dev/null; then
+        echo "$src is not based on a GNOME release tag (${version:-none found})" >&2
+        exit 1
     fi
-    out="$HERE/patches/$project"
+    out="$HERE/patches/${version%%.*}/$project"
     mkdir -p "$out"
     find "$out" -maxdepth 1 -name '*.patch' -delete
-    git -C "$src" format-patch -q --no-signature --zero-commit -o "$out" "$base..HEAD"
-    echo "$project: $(find "$out" -maxdepth 1 -name '*.patch' | wc -l) patches in patches/$project"
+    git -C "$src" -c core.abbrev=12 format-patch -q --no-signature --zero-commit -o "$out" \
+        "refs/tags/$version..HEAD"
+    echo "$project $version: $(find "$out" -maxdepth 1 -name '*.patch' | wc -l) patches in ${out#"$HERE/"}"
 done

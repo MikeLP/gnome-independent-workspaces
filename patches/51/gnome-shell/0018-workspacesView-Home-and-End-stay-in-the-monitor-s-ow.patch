@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 07:32:58 -0700
+Subject: [PATCH 18/18] workspacesView: Home and End stay in the monitor's own
+ workspaces
+
+In the overview they went to the first and the last workspace of all, which
+on most monitors belongs to another one.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ js/ui/workspacesView.js | 8 ++++++--
+ 1 file changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/js/ui/workspacesView.js b/js/ui/workspacesView.js
+index 52ad052f3050..fc08302cf2e5 100644
+--- a/js/ui/workspacesView.js
++++ b/js/ui/workspacesView.js
+@@ -867,7 +867,9 @@ export class WorkspacesDisplay extends St.Widget {
+         bindingPool.install_closure(
+             'first', Clutter.KEY_Home, 0,
+             _ => {
+-                const ws = global.workspace_manager.get_workspace_by_index(0);
++                const ws = WorkspaceOwners.enabled()
++                    ? WorkspaceOwners.get().listFor(global.display.get_current_monitor())[0]
++                    : global.workspace_manager.get_workspace_by_index(0);
+                 if (ws)
+                     Main.wm.actionMoveWorkspace(ws);
+             });
+@@ -876,7 +878,9 @@ export class WorkspacesDisplay extends St.Widget {
+             _ => {
+                 const {workspaceManager} = global;
+                 const which = workspaceManager.n_workspaces - 1;
+-                const ws = workspaceManager.get_workspace_by_index(which);
++                const ws = WorkspaceOwners.enabled()
++                    ? WorkspaceOwners.get().listFor(global.display.get_current_monitor()).at(-1)
++                    : workspaceManager.get_workspace_by_index(which);
+                 if (ws)
+                     Main.wm.actionMoveWorkspace(ws);
+             });

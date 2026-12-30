@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yan Zhabin <368849+MikeLP@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 07:32:39 -0700
+Subject: [PATCH 15/18] workspaceThumbnail: with ownership, workspaces are
+ always dynamic
+
+mutter ignores the dynamic-workspaces setting then, so do not read it to
+decide from how many workspaces on the thumbnails show.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ js/ui/workspaceOwners.js    | 4 ++--
+ js/ui/workspaceThumbnail.js | 4 +++-
+ 2 files changed, 5 insertions(+), 3 deletions(-)
+
+diff --git a/js/ui/workspaceOwners.js b/js/ui/workspaceOwners.js
+index 55cfe5222f62..35aa20b965d8 100644
+--- a/js/ui/workspaceOwners.js
++++ b/js/ui/workspaceOwners.js
+@@ -11,8 +11,8 @@
+ //     another monitor already adopt that monitor's workspace in mutter).
+ //
+ // Disable (fall back to one shared list) with PMW_SHARED_WORKSPACES=1.
+-// Static workspaces (dynamic workspaces off) also use the shared list: the
+-// per-monitor bookkeeping runs in the dynamic-workspace tracker.
++// The per-monitor bookkeeping runs in the dynamic-workspace tracker; mutter
++// reports dynamic workspaces as on in this mode, whatever the setting says.
+ 
+ import GLib from 'gi://GLib';
+ import Meta from 'gi://Meta';
+diff --git a/js/ui/workspaceThumbnail.js b/js/ui/workspaceThumbnail.js
+index 421f7de4b798..be2ffc4e514d 100644
+--- a/js/ui/workspaceThumbnail.js
++++ b/js/ui/workspaceThumbnail.js
+@@ -707,7 +707,9 @@ export const ThumbnailsBox = GObject.registerClass({
+         const nWorkspaces = WorkspaceOwners.enabled()
+             ? WorkspaceOwners.get().listFor(this._monitorIndex).length
+             : global.workspace_manager.n_workspaces;
+-        const shouldShow = this._settings.get_boolean('dynamic-workspaces')
++        const dynamic = WorkspaceOwners.enabled() ||
++            this._settings.get_boolean('dynamic-workspaces');
++        const shouldShow = dynamic
+             ? nWorkspaces > NUM_WORKSPACES_THRESHOLD
+             : nWorkspaces > 1;
+ 

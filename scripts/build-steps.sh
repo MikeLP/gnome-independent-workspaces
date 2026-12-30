@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # The meson/ninja steps of the build: patched mutter, then gnome-shell against it, both
 # installed into $PREFIX. Run by build.sh, inside the build container or (--native) on the
-# host. Needs PREFIX, HERE (repository), JOBS and BUILD_DIR in the environment.
+# host. Needs PREFIX, HERE (repository), SRC (sources), JOBS and BUILD_DIR in the environment.
 set -euo pipefail
-: "${PREFIX:?}" "${HERE:?}" "${JOBS:?}" "${BUILD_DIR:?}"
+: "${PREFIX:?}" "${HERE:?}" "${SRC:?}" "${JOBS:?}" "${BUILD_DIR:?}"
 
 export PKG_CONFIG_PATH="$PREFIX/lib64/pkgconfig:$PREFIX/share/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 export LD_LIBRARY_PATH="$PREFIX/lib64"
@@ -13,7 +13,7 @@ export LDFLAGS="-Wl,-rpath,$PREFIX/lib64"
 
 # A build directory set up for another prefix would install there: start it over.
 for project in mutter gnome-shell; do
-    dir="$HERE/src/$project/$BUILD_DIR"
+    dir="$SRC/$project/$BUILD_DIR"
     [ -f "$dir/build.ninja" ] || continue
     configured=$(meson introspect --buildoptions "$dir" 2>/dev/null | python3 -c \
         'import json, sys; print(next(o["value"] for o in json.load(sys.stdin) if o["name"] == "prefix"))' \
@@ -46,7 +46,7 @@ install_into_prefix() {
 }
 
 echo "== mutter ($BUILD_DIR)"
-cd "$HERE/src/mutter"
+cd "$SRC/mutter"
 # udev_dir: mutter installs a udev rule there, by default into the system's /usr/lib/udev.
 [ -f "$BUILD_DIR/build.ninja" ] || meson setup "$BUILD_DIR" --prefix="$PREFIX" --libdir=lib64 \
     --sysconfdir="$PREFIX/etc" -Dudev_dir="$PREFIX/lib/udev" -Dtests=disabled -Dprofiler=false \
@@ -62,7 +62,7 @@ install_into_prefix "$BUILD_DIR" "$logs/mutter-install.log"
 echo "== gnome-shell ($BUILD_DIR)"
 GI_TYPELIB_PATH="$(ls -d "$PREFIX"/lib64/mutter-*/ | head -1)"
 export GI_TYPELIB_PATH
-cd "$HERE/src/gnome-shell"
+cd "$SRC/gnome-shell"
 [ -f "$BUILD_DIR/build.ninja" ] || meson setup "$BUILD_DIR" --prefix="$PREFIX" --libdir=lib64 \
     --sysconfdir="$PREFIX/etc" -Dtests=false -Dman=false -Dgtk_doc=false >"$logs/shell-setup.log" \
     || { tail -20 "$logs/shell-setup.log"; echo "logs in $logs" >&2; exit 1; }
